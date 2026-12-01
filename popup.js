@@ -36,9 +36,6 @@ const TIMER_STORAGE_KEY = 'ff_timer_state';
 const REMINDER_INTERVALS_KEY = 'ff_reminder_intervals';
 const SESSIONS_KEY = 'ff_sessions';
 
-const SESSION_RETENTION_DAYS = 30;
-const MIN_LOGGED_SESSION_MS = 60 * 1000;
-
 const DIAL_RADIUS = 84;   // must match the r="" of the track/progress circles
 const DIAL_CENTER = 100;
 const DIAL_CIRCUMFERENCE = 2 * Math.PI * DIAL_RADIUS;
@@ -300,9 +297,11 @@ const SessionModule = (() => {
     }
 
     async function log(ms, { mode = 'countdown', problem = '', runId = '' } = {}) {
+        const minSessionMs = typeof MIN_LOGGED_SESSION_MS === 'number' ? MIN_LOGGED_SESSION_MS : 60 * 1000;
+        const retentionDays = typeof SESSION_RETENTION_DAYS === 'number' ? SESSION_RETENTION_DAYS : 30;
         const entry = typeof buildCompletedSessionEntry === 'function'
             ? buildCompletedSessionEntry(ms, { mode, problem, runId })
-            : (Number.isFinite(ms) && ms >= MIN_LOGGED_SESSION_MS
+            : (Number.isFinite(ms) && ms >= minSessionMs
                 ? {
                     d: localDayKey(),
                     ts: Date.now(),
@@ -316,8 +315,8 @@ const SessionModule = (() => {
 
         const current = await read();
         const { list, added } = typeof appendSessionEntry === 'function'
-            ? appendSessionEntry(current, entry, { retentionDays: SESSION_RETENTION_DAYS })
-            : { list: [...current.filter(s => s && s.ts >= Date.now() - SESSION_RETENTION_DAYS * 24 * 60 * 60 * 1000), entry], added: true };
+            ? appendSessionEntry(current, entry, { retentionDays })
+            : { list: [...current.filter(s => s && s.ts >= Date.now() - retentionDays * 24 * 60 * 60 * 1000), entry], added: true };
         if (!added) return;
         try { await chrome.storage.local.set({ [SESSIONS_KEY]: list }); } catch (_) {}
     }

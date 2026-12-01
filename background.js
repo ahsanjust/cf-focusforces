@@ -114,12 +114,12 @@ async function setupAlarms() {
         if (!names.has('checkContests')) {
             lost = true;
             names.add('checkContests');
-            chrome.alarms.create('checkContests', { periodInMinutes: CONTEST_CHECK_INTERVAL }).catch(() => {});
+            Promise.resolve(chrome.alarms.create('checkContests', { periodInMinutes: CONTEST_CHECK_INTERVAL })).catch(() => {});
         }
         if (!names.has('pruneStaleKeys')) {
             lost = true;
             names.add('pruneStaleKeys');
-            chrome.alarms.create('pruneStaleKeys', { periodInMinutes: 1440 }).catch(() => {});
+            Promise.resolve(chrome.alarms.create('pruneStaleKeys', { periodInMinutes: 1440 })).catch(() => {});
         }
     } catch (e) {
         console.warn('Alarm setup failed:', e);
