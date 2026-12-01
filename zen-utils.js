@@ -93,7 +93,9 @@
         }
 
         if (status === 'PAUSED') {
-            const ms = Math.max(0, state.remainingMs || 0);
+            const ms = mode === 'stopwatch'
+                ? Math.max(0, state.elapsed ?? state.accumulatedMs ?? 0)
+                : Math.max(0, state.remainingMs || 0);
             return {
                 text: `${formatMs(ms)} (paused)`,
                 status: 'PAUSED',
@@ -105,7 +107,8 @@
 
         if (isRunning) {
             if (mode === 'stopwatch') {
-                const elapsed = (state.accumulatedMs || 0) + Math.max(0, now - (state.lastStarted || now));
+                const baseElapsed = state.elapsed ?? state.accumulatedMs ?? 0;
+                const elapsed = baseElapsed + Math.max(0, now - (state.lastStarted || now));
                 return {
                     text: formatMs(elapsed),
                     status: 'RUNNING',
@@ -129,7 +132,9 @@
         }
 
         // Ready state
-        const readyMs = state.durationMs || 25 * 60 * 1000;
+        const readyMs = mode === 'stopwatch'
+            ? (state.elapsed || 0)
+            : (state.durationMs || 25 * 60 * 1000);
         return {
             text: formatMs(readyMs),
             status: 'READY',
@@ -222,10 +227,15 @@
     function parseProblemContext(url, title) {
         if (!url) return null;
         const normUrl = url.toLowerCase();
-        const rawTitle = (title || '').replace(/ - Codeforces$/i, '').replace(/ - AtCoder$/i, '').replace(/ \| CodeChef$/i, '').trim();
+        const rawTitle = (title || '')
+            .replace(/ - Codeforces$/i, '')
+            .replace(/ - AtCoder$/i, '')
+            .replace(/ \| CodeChef$/i, '')
+            .replace(/ - LeetCode$/i, '')
+            .trim();
 
-        // Codeforces
-        const cfMatch = normUrl.match(/codeforces\.com\/(?:contest|gym)\/(\d+)\/problem\/([a-z0-9]+)/i)
+        // Codeforces (contest, gym, group contest, problemset)
+        const cfMatch = normUrl.match(/codeforces\.com\/(?:group\/[^/]+\/)?(?:contest|gym)\/(\d+)\/problem\/([a-z0-9]+)/i)
             || normUrl.match(/codeforces\.com\/problemset\/problem\/(\d+)\/([a-z0-9]+)/i);
         if (cfMatch) {
             const code = `CF ${cfMatch[1]}${cfMatch[2].toUpperCase()}`;
@@ -257,6 +267,19 @@
                 platform: 'CodeChef',
                 code,
                 title: rawTitle || code,
+                url
+            };
+        }
+
+        // LeetCode
+        const lcMatch = normUrl.match(/leetcode\.com\/problems\/([^/?#]+)/i);
+        if (lcMatch) {
+            const slug = lcMatch[1];
+            const readable = slug.split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ').trim();
+            return {
+                platform: 'LeetCode',
+                code: `LC ${slug}`,
+                title: rawTitle || readable || slug,
                 url
             };
         }

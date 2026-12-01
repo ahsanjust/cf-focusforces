@@ -502,9 +502,15 @@
         return null;
     }
 
+    const SUBMIT_FORM_SELECTOR = 'form.submitForm, form.submit-form, form[action$="/submit"], form[action*="/submit?"]';
+
+    function findSubmitForm() {
+        return document.querySelector(SUBMIT_FORM_SELECTOR);
+    }
+
     function findSubmitBox() {
         if (PLATFORM !== 'codeforces') return null;
-        const form = document.querySelector('form.submit-form, form[action$="/submit"]');
+        const form = findSubmitForm();
         if (!form) return null;
         return form.closest('.roundbox') || form;
     }
@@ -689,7 +695,7 @@
     }
 
     function onQuickSubmitClick() {
-        const submitForm = document.querySelector('form.submit-form, form[action$="/submit"]');
+        const submitForm = findSubmitForm();
         if (submitForm) {
             submitForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
             const area = submitForm.querySelector('textarea.ff-submitify-textarea, textarea, input[type="file"]');
@@ -1329,7 +1335,7 @@
                 if (!zenRelocated.some(r => r.box === box)) {
                     zenRelocated.push({ box, parent: box.parentNode, next: box.nextSibling });
                 }
-                const isSubmit = box.querySelector && (box.querySelector('form.submit-form, form[action$="/submit"]') || box.matches('form.submit-form, form[action$="/submit"]'));
+                const isSubmit = box.querySelector && (box.querySelector(SUBMIT_FORM_SELECTOR) || box.matches(SUBMIT_FORM_SELECTOR));
                 if (box.id === 'ff-scout-card') {
                     if (zenRailEl && zenRailEl.isConnected) {
                         const dock = document.getElementById('ff-zen-rail-scout');
@@ -1556,7 +1562,7 @@
             body.append(topicsDiv, ratingDiv, noTags, btns);
             card.append(lt, rt, caption, body);
             sidebar.appendChild(card);
-            if (isZenActive && zenRailEl && zenRailEl.isConnected) {
+            if (zenModeEnabled && zenRailEl && zenRailEl.isConnected) {
                 const dock = document.getElementById('ff-zen-rail-scout');
                 if (dock) {
                     dock.appendChild(card);

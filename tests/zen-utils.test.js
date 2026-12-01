@@ -100,18 +100,40 @@ describe('formatZenTimerBadge', () => {
         expect(res.isDanger).toBe(true); // <= 5min
     });
 
-    test('formats running stopwatch', () => {
+    test('formats running stopwatch using elapsed or accumulatedMs', () => {
         const now = 200000;
         const state = {
             status: 'RUNNING',
             mode: 'stopwatch',
             lastStarted: now - 85000,
-            accumulatedMs: 0
+            elapsed: 15000
         };
         const res = formatZenTimerBadge(state, now);
-        expect(res.text).toBe('01:25');
+        expect(res.text).toBe('01:40');
         expect(res.isRunning).toBe(true);
         expect(res.mode).toBe('stopwatch');
+    });
+
+    test('formats paused stopwatch using elapsed', () => {
+        const state = {
+            status: 'PAUSED',
+            mode: 'stopwatch',
+            elapsed: 125000,
+            remainingMs: 0
+        };
+        const res = formatZenTimerBadge(state, 1000);
+        expect(res.text).toBe('02:05 (paused)');
+        expect(res.isRunning).toBe(false);
+    });
+
+    test('formats ready stopwatch as 00:00', () => {
+        const state = {
+            status: 'STOPPED',
+            mode: 'stopwatch',
+            elapsed: 0
+        };
+        const res = formatZenTimerBadge(state, 1000);
+        expect(res.text).toBe('00:00');
     });
 
     test('formats paused timer', () => {
@@ -204,6 +226,17 @@ describe('parseProblemContext', () => {
         const ctx = parseProblemContext('https://atcoder.jp/contests/abc370/tasks/abc370_a', 'A - Raise Real Numbers - AtCoder');
         expect(ctx.platform).toBe('AtCoder');
         expect(ctx.code).toBe('ABC370');
+    });
+
+    test('extracts Codeforces group contest and LeetCode problem context', () => {
+        const groupCtx = parseProblemContext('https://codeforces.com/group/abc123/contest/456/problem/C', 'C. Group Task - Codeforces');
+        expect(groupCtx.platform).toBe('Codeforces');
+        expect(groupCtx.code).toBe('CF 456C');
+
+        const lcCtx = parseProblemContext('https://leetcode.com/problems/two-sum/', 'Two Sum - LeetCode');
+        expect(lcCtx.platform).toBe('LeetCode');
+        expect(lcCtx.code).toBe('LC two-sum');
+        expect(lcCtx.title).toBe('Two Sum');
     });
 
     test('returns null for non-problem URLs', () => {

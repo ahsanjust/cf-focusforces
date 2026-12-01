@@ -15,6 +15,7 @@ const CONTEST_NOTIFICATION_AUTO_DISMISS_MS = 5 * 1000;        // contest reminde
 const TIMER_NOTIFICATION_AUTO_DISMISS_MS = 8 * 1000;          // timer alerts auto-dismiss 8s
 const TIMER_STORAGE_KEY = 'ff_timer_state';
 const TIMER_FINISH_SENT_KEY = 'ff_timer_finish_sent';
+const SESSIONS_KEY = 'ff_sessions';
 const BADGE_REFRESH_ALARM = 'ffBadgeTick';
 const CONTEST_REMINDER_ALARM_PREFIX = 'crem_'; // crem_<site>_<id>_<intervalSec>
 const CONTEST_HORIZON_S = 15 * 24 * 60 * 60;  // only schedule reminders within 15 days
@@ -689,7 +690,36 @@ async function handleTimerAlarm(alarmName) {
     }
 }
 
+let sessionLogChain = Promise.resolve();
+
+function logCompletedSessionFromWorker(completedMs, runId) {
+    const run = async () => {
+        try {
+            const entry = buildCompletedSessionEntry(completedMs, {
+                mode: 'countdown',
+                problem: 'Focus Session',
+                runId
+            });
+            if (!entry) return;
+
+            const { [SESSIONS_KEY]: stored } = await chrome.storage.local.get(SESSIONS_KEY);
+            const { list, added } = appendSessionEntry(stored, entry);
+            if (added) {
+                await chrome.storage.local.set({ [SESSIONS_KEY]: list });
+            }
+        } catch (e) {
+            console.warn('Background session log failed:', e);
+        }
+    };
+    const next = sessionLogChain.then(run, run);
+    sessionLogChain = next.catch(() => {});
+    return next;
+}
+
 async function handleTimerFinished(state) {
+    const completedMs = state.mode === 'countdown' ? (state.durationMs || state.remainingMs || 0) : 0;
+    const runId = state.runId || '';
+
     await clearTimerAlarms();
     state.status = 'STOPPED';
     state.endTime = 0;
@@ -698,7 +728,12 @@ async function handleTimerFinished(state) {
     state.durationMs = 0;
     state.lastStarted = 0;
     state.notifiedMilestones = [];
+    state.runId = '';
     await chrome.storage.local.set({ [TIMER_STORAGE_KEY]: state });
+
+    if (completedMs > 0) {
+        await logCompletedSessionFromWorker(completedMs, runId);
+    }
 
     // Deliver the finish notification exactly once — the shared dedup flag
     // (TIMER_FINISH_SENT_KEY) also covers the popup-side finish path so the

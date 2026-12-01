@@ -11,7 +11,10 @@ const {
     computeRemainingMs,
     defaultTimerState,
     tickState,
-    computeTimerAlarmSchedules
+    computeTimerAlarmSchedules,
+    formatLocalDayKey,
+    buildCompletedSessionEntry,
+    appendSessionEntry
 } = require('../timer-utils');
 
 describe('formatTime', () => {
@@ -441,5 +444,48 @@ describe('computeTimerAlarmSchedules', () => {
             now
         );
         expect(sched.length).toBe(4);
+    });
+});
+
+describe('session logging helpers', () => {
+    test('buildCompletedSessionEntry enforces minimum threshold and defaults', () => {
+        const now = Date.UTC(2026, 11, 1, 12, 0, 0);
+        expect(buildCompletedSessionEntry(30000, { now })).toBeNull();
+
+        const entry = buildCompletedSessionEntry(25 * 60 * 1000, {
+            mode: 'countdown',
+            problem: 'CF 2024A',
+            runId: 'run_123',
+            now
+        });
+        expect(entry).toEqual({
+            d: formatLocalDayKey(now),
+            ts: now,
+            ms: 25 * 60 * 1000,
+            mode: 'countdown',
+            problem: 'CF 2024A',
+            runId: 'run_123'
+        });
+    });
+
+    test('appendSessionEntry prunes stale entries and deduplicates by runId', () => {
+        const now = Date.UTC(2026, 11, 1, 12, 0, 0);
+        const staleTs = now - 31 * 24 * 60 * 60 * 1000;
+        const freshTs = now - 2 * 24 * 60 * 60 * 1000;
+
+        const entry = buildCompletedSessionEntry(1500000, { runId: 'run_abc', now });
+        const first = appendSessionEntry([
+            { d: '2026-10-01', ts: staleTs, ms: 900000 },
+            { d: '2026-11-29', ts: freshTs, ms: 900000, runId: 'run_prev' }
+        ], entry, { now });
+
+        expect(first.added).toBe(true);
+        expect(first.list).toHaveLength(2);
+        expect(first.list.map(s => s.runId)).toEqual(['run_prev', 'run_abc']);
+
+        // Second append with same runId must be idempotent
+        const second = appendSessionEntry(first.list, entry, { now });
+        expect(second.added).toBe(false);
+        expect(second.list).toHaveLength(2);
     });
 });

@@ -1012,6 +1012,9 @@
             shadow = null;
         }
         cats = [];
+        catEls.forEach(el => {
+            if (el.bubbleTimer) clearTimeout(el.bubbleTimer);
+        });
         catEls = [];
         if (typeof window !== 'undefined') {
             window.__ff_cats = [];

@@ -230,7 +230,8 @@ const TimerModule = (() => {
             lastStarted: 0,
             durationMs: 0,
             remainingMs: 0,
-            notifiedMilestones: []
+            notifiedMilestones: [],
+            runId: ''
         };
     }
 
@@ -298,17 +299,26 @@ const SessionModule = (() => {
         }
     }
 
-    async function log(ms, { mode = 'countdown', problem = '' } = {}) {
-        if (!Number.isFinite(ms) || ms < MIN_LOGGED_SESSION_MS) return;
-        const cutoff = Date.now() - SESSION_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-        const list = (await read()).filter(s => s && s.ts >= cutoff);
-        list.push({
-            d: localDayKey(),
-            ts: Date.now(),
-            ms: Math.round(ms),
-            mode,
-            problem: problem || (mode === 'stopwatch' ? 'Stopwatch Focus' : 'Focus Session')
-        });
+    async function log(ms, { mode = 'countdown', problem = '', runId = '' } = {}) {
+        const entry = typeof buildCompletedSessionEntry === 'function'
+            ? buildCompletedSessionEntry(ms, { mode, problem, runId })
+            : (Number.isFinite(ms) && ms >= MIN_LOGGED_SESSION_MS
+                ? {
+                    d: localDayKey(),
+                    ts: Date.now(),
+                    ms: Math.round(ms),
+                    mode,
+                    problem: problem || (mode === 'stopwatch' ? 'Stopwatch Focus' : 'Focus Session'),
+                    ...(runId ? { runId } : {})
+                }
+                : null);
+        if (!entry) return;
+
+        const current = await read();
+        const { list, added } = typeof appendSessionEntry === 'function'
+            ? appendSessionEntry(current, entry, { retentionDays: SESSION_RETENTION_DAYS })
+            : { list: [...current.filter(s => s && s.ts >= Date.now() - SESSION_RETENTION_DAYS * 24 * 60 * 60 * 1000), entry], added: true };
+        if (!added) return;
         try { await chrome.storage.local.set({ [SESSIONS_KEY]: list }); } catch (_) {}
     }
 
@@ -379,7 +389,7 @@ async function detectActiveProblemContext() {
 // ══════════════════════════════════════════════════════
 
 const PracticeLedgerUI = (() => {
-    let isOpen = false;
+    let isOpen = true;
 
     async function render() {
         const listEl = $('ledger-list');
@@ -589,7 +599,7 @@ const PracticeQueueModule = (() => {
 
             left.appendChild(check);
 
-            if (item.url) {
+            if (item.url && /^https?:\/\//i.test(item.url)) {
                 const link = document.createElement('a');
                 link.href = item.url;
                 link.target = '_blank';
@@ -1330,13 +1340,18 @@ const TimerActions = (() => {
                 state.remainingMs = TimerModule.computeRemainingMs($('timer-mm')?.value, $('timer-ss')?.value);
                 state.notifiedMilestones = [];
                 state.durationMs = 0;
+                state.runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             }
             if (state.remainingMs <= 0) return;
+            if (!state.runId) state.runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
             state.status = 'RUNNING';
             state.durationMs = state.durationMs || state.remainingMs;
             state.endTime = Date.now() + state.remainingMs;
         } else {
-            if (state.status === 'STOPPED') state.elapsed = 0;
+            if (state.status === 'STOPPED') {
+                state.elapsed = 0;
+                state.runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            }
             state.status = 'RUNNING';
             state.lastStarted = Date.now();
         }
@@ -1373,7 +1388,8 @@ const TimerActions = (() => {
                 const activeProblem = await detectActiveProblemContext();
                 await SessionModule.log(elapsed, {
                     mode: 'stopwatch',
-                    problem: activeProblem?.title || activeProblem?.code || 'Stopwatch Focus'
+                    problem: activeProblem?.title || activeProblem?.code || 'Stopwatch Focus',
+                    runId: state.runId || ''
                 });
                 await TimerUIModule.refreshStats();
                 if (typeof PracticeLedgerUI !== 'undefined') PracticeLedgerUI.render();
@@ -1386,7 +1402,7 @@ const TimerActions = (() => {
         TimerModule.setState(next);
         TimerModule.saveTimerState(next);
         TimerUIModule.render();
-        chrome.runtime.sendMessage({ type: 'TIMER_FINISHED', state: next }).catch(() => {});
+        chrome.runtime.sendMessage({ type: 'TIMER_FINISHED', state: next, expired: false }).catch(() => {});
     }
 
     /** Countdown reached zero — bank the session, then reset. */
@@ -1395,25 +1411,28 @@ const TimerActions = (() => {
         const completedMs = previous.mode === 'countdown'
             ? (previous.durationMs || previous.remainingMs)
             : 0;
+        const runId = previous.runId || '';
 
         TimerInterval.stop();
         const next = { ...TimerModule.defaultTimerState(), mode: previous.mode };
         TimerModule.setState(next);
         TimerModule.saveTimerState(next);
         TimerUIModule.render();
-        chrome.runtime.sendMessage({ type: 'TIMER_FINISHED', state: next }).catch(() => {});
 
         if (completedMs > 0) {
             const activeProblem = await detectActiveProblemContext();
             await SessionModule.log(completedMs, {
                 mode: 'countdown',
-                problem: activeProblem?.title || activeProblem?.code || 'Focus Session'
+                problem: activeProblem?.title || activeProblem?.code || 'Focus Session',
+                runId
             });
             await TimerUIModule.refreshStats();
             if (typeof PracticeLedgerUI !== 'undefined') PracticeLedgerUI.render();
             TimerUIModule.flashComplete();
             ToastModule.show(`Session logged · ${formatFocusSpan(completedMs)}`, { tone: 'good', ttl: 3400 });
         }
+
+        chrome.runtime.sendMessage({ type: 'TIMER_FINISHED', state: next, expired: true }).catch(() => {});
     }
 
     return { start, pause, reset, finish };
@@ -1532,7 +1551,9 @@ const ViewModule = (() => {
                 set(VIEWS[nextIdx], { focus: true });
             });
         });
-        $('open-settings')?.addEventListener('click', () => set('settings', { focus: true }));
+        $('open-settings')?.addEventListener('click', () => {
+            set(current === 'settings' ? 'focus' : 'settings', { focus: true });
+        });
         set('focus');
     }
 
@@ -1552,9 +1573,7 @@ const SettingsSheetModule = (() => {
         ViewModule.set('focus', { focus: restoreFocus });
     }
 
-    function init() {
-        $('open-settings')?.addEventListener('click', open);
-    }
+    function init() {}
 
     return { init, open, close, get isOpen() { return ViewModule.get() === 'settings'; } };
 })();
@@ -1965,9 +1984,10 @@ const ContestRenderer = (() => {
         // ── Title ──
         const title = document.createElement('div');
         title.className = 'rc-title';
-        if (contest.url) {
+        const safeUrl = contest.url && /^https?:\/\//i.test(contest.url) ? contest.url : '';
+        if (safeUrl) {
             const a = document.createElement('a');
-            a.href = contest.url;
+            a.href = safeUrl;
             a.target = '_blank';
             a.rel = 'noopener';
             a.textContent = contest.name || 'Untitled';
@@ -2075,7 +2095,7 @@ const ContestRenderer = (() => {
 
         card.append(top, title, bot);
 
-        const open = () => { if (contest.url) chrome.tabs.create({ url: contest.url, active: false }); };
+        const open = () => { if (safeUrl) chrome.tabs.create({ url: safeUrl, active: false }); };
         card.addEventListener('click', e => { if (!e.target.closest('a')) open(); });
         card.addEventListener('keydown', e => {
             if (e.key !== 'Enter' || e.target.closest('a')) return;
@@ -3023,6 +3043,11 @@ const StorageBridge = (() => {
 
                 if (changes.ff_lc_daily_solved || changes.ff_lc_daily_cache) {
                     LeetCodeDailyModule.syncFromStorage();
+                }
+
+                if (changes[SESSIONS_KEY]) {
+                    TimerUIModule.refreshStats();
+                    PracticeLedgerUI.render();
                 }
 
                 if (!changes[TIMER_STORAGE_KEY]) return;

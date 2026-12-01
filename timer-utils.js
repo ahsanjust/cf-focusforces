@@ -215,8 +215,88 @@ function tickState(state, now) {
   return { state: nextState, actions };
 }
 
+const MIN_LOGGED_SESSION_MS = 60 * 1000;
+const SESSION_RETENTION_DAYS = 30;
+
+/**
+ * Format a Date or timestamp as a local calendar day key (YYYY-MM-DD).
+ *
+ * @param {Date|number} [input]
+ * @returns {string}
+ */
+function formatLocalDayKey(input = new Date()) {
+  const date = input instanceof Date ? input : new Date(input);
+  if (isNaN(date.getTime())) return '';
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0')
+  ].join('-');
+}
+
+/**
+ * Build a normalized focus session entry for the ff_sessions ledger.
+ * Returns null when the duration is invalid or below MIN_LOGGED_SESSION_MS.
+ *
+ * @param {number} ms
+ * @param {object} [options]
+ * @param {'countdown'|'stopwatch'} [options.mode]
+ * @param {string} [options.problem]
+ * @param {string} [options.runId]
+ * @param {number} [options.now]
+ * @param {number} [options.minMs]
+ * @returns {object|null}
+ */
+function buildCompletedSessionEntry(ms, {
+  mode = 'countdown',
+  problem = '',
+  runId = '',
+  now = Date.now(),
+  minMs = MIN_LOGGED_SESSION_MS
+} = {}) {
+  if (!Number.isFinite(ms) || ms < minMs) return null;
+  const entry = {
+    d: formatLocalDayKey(now),
+    ts: now,
+    ms: Math.round(ms),
+    mode,
+    problem: String(problem || '').trim() || (mode === 'stopwatch' ? 'Stopwatch Focus' : 'Focus Session')
+  };
+  if (runId) entry.runId = String(runId);
+  return entry;
+}
+
+/**
+ * Prune expired entries and append a completed session entry idempotently
+ * (skipping if an entry with the same runId already exists).
+ *
+ * @param {Array} existingList
+ * @param {object|null} entry
+ * @param {object} [options]
+ * @param {number} [options.retentionDays]
+ * @param {number} [options.now]
+ * @returns {{list: Array, added: boolean}}
+ */
+function appendSessionEntry(existingList, entry, {
+  retentionDays = SESSION_RETENTION_DAYS,
+  now = Date.now()
+} = {}) {
+  const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
+  const list = (Array.isArray(existingList) ? existingList : [])
+    .filter(s => s && Number.isFinite(s.ts) && s.ts >= cutoff);
+
+  if (!entry) return { list, added: false };
+  if (entry.runId && list.some(s => s.runId === entry.runId)) {
+    return { list, added: false };
+  }
+
+  return { list: [...list, entry], added: true };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    MIN_LOGGED_SESSION_MS,
+    SESSION_RETENTION_DAYS,
     formatTime,
     shouldNotify10,
     shouldNotify5,
@@ -226,6 +306,9 @@ if (typeof module !== 'undefined' && module.exports) {
     computeRemainingMs,
     defaultTimerState,
     tickState,
-    computeTimerAlarmSchedules
+    computeTimerAlarmSchedules,
+    formatLocalDayKey,
+    buildCompletedSessionEntry,
+    appendSessionEntry
   };
 }
