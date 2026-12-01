@@ -254,6 +254,10 @@ describe('filterAndSort', () => {
 });
 
 describe('resolveReminderIntervals', () => {
+    test('defaults to only 1 hour (3600s) before contest start', () => {
+        expect(DEFAULT_REMINDER_INTERVALS).toEqual([3600]);
+    });
+
     // Regression for the bug where unchecking every reminder chip stored `[]`
     // but the background fell back to DEFAULT_REMINDER_INTERVALS, silently
     // re-enabling all reminders right after the user disabled them.
