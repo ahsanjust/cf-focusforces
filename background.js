@@ -148,7 +148,7 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
-    setupAlarms();
+    await setupAlarms();
     await Promise.allSettled([
         checkUpcomingContests(),
         pruneStaleKeys(),
@@ -462,7 +462,8 @@ async function fetchContestsForNotifications() {
                     .replace(/&lt;/g, '<')
                     .replace(/&gt;/g, '>')
                     .replace(/&quot;/g, '"')
-                    .replace(/&#039;/g, "'")
+                    .replace(/&#0?39;/g, "'")
+                    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
                     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)));
                 if (!href || !name) continue;
                 // AtCoder uses "2024-06-01 12:00:00+0900" — replace space with T for ISO parsing
@@ -525,10 +526,36 @@ async function fetchContestsForNotifications() {
         for (const c of allContests) {
             dataObj[`contest_data_${c.site}_${c.id}`] = c;
         }
-        chrome.storage.local.set(dataObj).catch(() => {});
+        await chrome.storage.local.set(dataObj).catch(() => {});
     }
 
     return allContests;
+}
+
+/**
+ * Create a browser notification, falling back cleanly when Firefox rejects
+ * Chrome-only options such as `buttons` or `requireInteraction`.
+ */
+async function createNotificationSafe(notificationId, options) {
+    try {
+        await chrome.notifications.clear(notificationId);
+    } catch (_) {}
+
+    const attempt = (opts) => new Promise((resolve) => {
+        try {
+            chrome.notifications.create(notificationId, opts, () => {
+                resolve(!chrome.runtime?.lastError);
+            });
+        } catch (_) {
+            resolve(false);
+        }
+    });
+
+    const ok = await attempt(options);
+    if (ok) return;
+
+    const { type, iconUrl, title, message } = options;
+    await attempt({ type, iconUrl, title, message });
 }
 
 /**
@@ -537,41 +564,33 @@ async function fetchContestsForNotifications() {
  * REAL remaining time (contest.start_time - now), so the message is always
  * accurate instead of parroting the setting.
  */
-function sendContestNotification(contest, interval) {
-    if (!contest.url) return Promise.resolve();
+async function sendContestNotification(contest, interval) {
+    if (!contest.url) return;
     const startMs = contest.start_time;
     const time = new Date(startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const timeStr = formatTimeUntil(startMs - Date.now());
 
-    return new Promise(resolve => {
-        // Namespace the notification id by interval so two reminders for the
-        // same contest don't clear-and-replace each other.
-        const notificationId = `contest_${contest.site}_${contest.id}_${interval}`;
+    // Namespace the notification id by interval so two reminders for the
+    // same contest don't clear-and-replace each other.
+    const notificationId = `contest_${contest.site}_${contest.id}_${interval}`;
 
-        // Arm the auto-dismiss alarm up front instead of inside the
-        // notifications.create() callback: a worker teardown between create()
-        // and its callback would otherwise leave a requireInteraction toast on
-        // screen forever. The id is deterministic, so the callback buys nothing.
-        scheduleNotificationDismiss(notificationId, CONTEST_NOTIFICATION_AUTO_DISMISS_MS);
-        chrome.storage.local.set({
-            [`notification_${notificationId}`]: contest.url
-        }).catch(() => {});
+    // Arm the auto-dismiss alarm up front instead of inside the
+    // notifications.create() callback: a worker teardown between create()
+    // and its callback would otherwise leave a requireInteraction toast on
+    // screen forever.
+    scheduleNotificationDismiss(notificationId, CONTEST_NOTIFICATION_AUTO_DISMISS_MS);
+    chrome.storage.local.set({
+        [`notification_${notificationId}`]: contest.url
+    }).catch(() => {});
 
-        chrome.notifications.clear(notificationId).catch(() => {}).then(() => {
-            chrome.notifications.create(notificationId, {
-                type: 'basic',
-                iconUrl: ICON_URL,
-                title: `🚀 Upcoming ${contest.site} Contest`,
-                message: `${contest.name}\nStarts at ${time} (in ~${timeStr})`,
-                priority: 2,
-                // Contest reminders stay until interacted with (requireInteraction)
-                // so a user who glances away doesn't miss the one notification for
-                // this interval, but a separate auto-dismiss alarm clears it after
-                // CONTEST_NOTIFICATION_AUTO_DISMISS_MS (5s) as a safety net.
-                requireInteraction: true,
-                buttons: [{ title: 'Open Contest' }]
-            }, () => resolve());
-        });
+    await createNotificationSafe(notificationId, {
+        type: 'basic',
+        iconUrl: ICON_URL,
+        title: `🚀 Upcoming ${contest.site} Contest`,
+        message: `${contest.name}\nStarts at ${time} (in ~${timeStr})`,
+        priority: 2,
+        requireInteraction: true,
+        buttons: [{ title: 'Open Contest' }]
     });
 }
 
@@ -894,15 +913,14 @@ async function sendTimerNotification(title, message) {
     // requireInteraction keeps the toast up until dismissed; without this
     // alarm an ignored timer milestone would linger indefinitely.
     scheduleNotificationDismiss(notificationId, TIMER_NOTIFICATION_AUTO_DISMISS_MS);
-    chrome.notifications.clear(notificationId).catch(() => {});
-    chrome.notifications.create(notificationId, {
+    await createNotificationSafe(notificationId, {
         type: 'basic',
         iconUrl: ICON_URL,
         title: `⏳ ${title}`,
         message,
         priority: 2,
         requireInteraction: true
-    }).catch(() => {});
+    });
     playTimerSound();
 }
 
@@ -1036,6 +1054,9 @@ async function pruneStaleKeys() {
         const activeIds = new Set(Object.keys(await chrome.notifications.getAll()));
 
         const now = Date.now();
+        const DRAFT_TTL_MS = 60 * 24 * 60 * 60 * 1000;
+        const NOTIFIED_ORPHAN_TTL_MS = 16 * 24 * 60 * 60 * 1000;
+
         for (const k of Object.keys(all)) {
             if (k.startsWith('notification_')) {
                 const notifId = k.slice('notification_'.length);
@@ -1051,20 +1072,26 @@ async function pruneStaleKeys() {
                 if (c && c.start_time && now - c.start_time > 24 * 60 * 60 * 1000) {
                     toRemove.push(k);
                 }
+            } else if (k.startsWith('ff_draft_')) {
+                const d = all[k];
+                if (!d || !Number.isFinite(d.ts) || now - d.ts > DRAFT_TTL_MS) {
+                    toRemove.push(k);
+                }
             }
         }
         // Expire `notified_*` dedup keys once the corresponding contest has
-        // started (so a future contest that reuses an id — unlikely but safe —
-        // can notify again). Keys without matching contest_data are kept under
-        // the existing 500-entry LRU below.
+        // started, or after 16 days if its contest_data_* payload was already pruned.
         const expired = notifiedKeys
-            .filter(({ key }) => {
+            .filter(({ key, time }) => {
                 // key = notified_<site>_<id>_<interval>
                 const m = key.match(/^notified_(.+?)_(\d+)$/);
-                if (!m) return false;
+                if (!m) return Number.isFinite(time) && now - time > NOTIFIED_ORPHAN_TTL_MS;
                 const dataKey = `contest_data_${m[1]}`;
                 const c = all[dataKey];
-                return c && c.start_time && now > c.start_time + 60 * 60 * 1000;
+                if (c && c.start_time) {
+                    return now > c.start_time + 60 * 60 * 1000;
+                }
+                return Number.isFinite(time) && now - time > NOTIFIED_ORPHAN_TTL_MS;
             })
             .map(({ key }) => key);
         toRemove.push(...expired);

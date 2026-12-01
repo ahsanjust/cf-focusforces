@@ -793,9 +793,7 @@ body.ff-zen-mode-active div.part section pre {
   right: 0 !important;
   height: 56px !important;
   z-index: 2147483640 !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
-  background: var(--ff-toolbar-bg, rgba(255, 255, 255, 0.90)) !important;
+  background: var(--ff-toolbar-bg, rgba(255, 255, 255, 0.96)) !important;
   border-bottom: 1px solid var(--ff-toolbar-border, rgba(226, 232, 240, 0.95)) !important;
   box-shadow: 0 4px 16px -2px var(--ff-shadow, rgba(0, 0, 0, 0.06)) !important;
   transition: height 0.22s ease !important;

@@ -927,10 +927,11 @@ const LeetCodeDailyModule = (() => {
 
     async function syncFromStorage() {
         const { cache } = await loadStorage();
-        if (cache && cache.title) {
+        const today = typeof utcDateKey === 'function' ? utcDateKey() : '';
+        if (cache && cache.title && (!currentProblem || cache.date === today)) {
             currentProblem = cache;
-            render();
         }
+        if (currentProblem) render();
     }
 
     function init() {
@@ -1018,6 +1019,7 @@ const InkBar = (() => {
 const DialModule = (() => {
     let progressEl = null;
     let headEl = null;
+    let lastFraction = -1;
 
     function polar(radius, angle) {
         return {
@@ -1065,6 +1067,8 @@ const DialModule = (() => {
     function render(fraction) {
         if (!progressEl || !headEl) return;
         const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+        if (Math.abs(f - lastFraction) < 0.0005) return;
+        lastFraction = f;
         progressEl.style.strokeDashoffset = String(DIAL_CIRCUMFERENCE * (1 - f));
         const head = polar(DIAL_RADIUS, -f * Math.PI * 2);
         headEl.setAttribute('cx', head.x.toFixed(2));
@@ -1271,6 +1275,7 @@ const TimerUIModule = (() => {
         el.actionLabel.textContent = running
             ? 'Pause'
             : (paused ? 'Resume' : (isCountdown ? 'Start focus' : 'Start tracking'));
+        el.action.disabled = isCountdown && !active && configuredMs() <= 0;
 
         // NOTE: `hidden` is an HTMLElement IDL property — it does not exist on
         // SVGElement, so `svg.hidden = true` would only set a JS expando.
@@ -1528,6 +1533,10 @@ const ViewModule = (() => {
         });
         faded.forEach(section => { section.scrollTop = 0; });
 
+        if (view === 'contests') {
+            requestAnimationFrame(() => ContestRenderer.onViewShow?.());
+        }
+
         if (focus) {
             let target = null;
             if (view === 'focus') target = $('timer-action');
@@ -1756,19 +1765,30 @@ const ContestFetch = (() => {
         }
     }
 
+    function safeIsoFromSec(sec) {
+        if (!Number.isFinite(sec)) return null;
+        const d = new Date(sec * 1000);
+        return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+
     function parseGym(data) {
         if (data?.status !== 'OK' || !Array.isArray(data.result)) return [];
         return data.result
-            .filter(c => ['BEFORE', 'CODING'].includes(c.phase))
-            .map(c => ({
-                name: c.name,
-                url: `https://codeforces.com/gym/${c.id}`,
-                site: 'CodeForces',
-                isGym: true,
-                status: c.phase,
-                start_time: new Date(c.startTimeSeconds * 1000).toISOString(),
-                duration: Math.round((c.durationSeconds || 0) / 60)
-            }));
+            .filter(c => ['BEFORE', 'CODING'].includes(c.phase) && Number.isFinite(c.startTimeSeconds))
+            .map(c => {
+                const start_time = safeIsoFromSec(c.startTimeSeconds);
+                if (!start_time) return null;
+                return {
+                    name: c.name,
+                    url: `https://codeforces.com/gym/${c.id}`,
+                    site: 'CodeForces',
+                    isGym: true,
+                    status: c.phase,
+                    start_time,
+                    duration: Math.round((c.durationSeconds || 0) / 60)
+                };
+            })
+            .filter(Boolean);
     }
 
     async function fetchMain() {
@@ -1788,12 +1808,17 @@ const ContestFetch = (() => {
         ]);
 
         const cfContests = cfResp?.status === 'OK' ? cfResp.result
-            .filter(c => ['BEFORE', 'CODING'].includes(c.phase))
-            .map(c => ({
-                name: c.name, url: `https://codeforces.com/contest/${c.id}`, site: 'CodeForces',
-                status: c.phase, start_time: new Date(c.startTimeSeconds * 1000).toISOString(),
-                duration: Math.round((c.durationSeconds || 0) / 60)
-            })) : [];
+            .filter(c => ['BEFORE', 'CODING'].includes(c.phase) && Number.isFinite(c.startTimeSeconds))
+            .map(c => {
+                const start_time = safeIsoFromSec(c.startTimeSeconds);
+                if (!start_time) return null;
+                return {
+                    name: c.name, url: `https://codeforces.com/contest/${c.id}`, site: 'CodeForces',
+                    status: c.phase, start_time,
+                    duration: Math.round((c.durationSeconds || 0) / 60)
+                };
+            })
+            .filter(Boolean) : [];
 
         const parseCCDate = (dateStr) => {
             if (!dateStr || typeof dateStr !== 'string') return null;
@@ -1830,10 +1855,10 @@ const ContestFetch = (() => {
         const lcContests = [];
         if (lcResp?.data?.upcomingContests) {
             lcResp.data.upcomingContests.forEach(c => {
-                let startTime = c.startTime;
-                if (!startTime) return;
+                let startTime = Number(c.startTime);
+                if (!Number.isFinite(startTime) || startTime <= 0) return;
                 if (startTime > 1e12) startTime = Math.floor(startTime / 1000);
-                const start_time = new Date(startTime * 1000).toISOString();
+                const start_time = safeIsoFromSec(startTime);
                 if (!start_time) return;
                 lcContests.push({
                     name: c.title || 'LeetCode Contest',
@@ -1871,6 +1896,43 @@ const ContestRenderer = (() => {
     let cachedNear = [];
     let cachedLater = [];
     let visible = [];
+    let listDirty = false;
+    let showAllContests = false;
+    let pendingError = null;
+    const INITIAL_CONTEST_LIMIT = 35;
+
+    const createSvgIcon = (className, width, height, children) => {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        if (className) svg.setAttribute('class', className);
+        if (width) svg.setAttribute('width', width);
+        if (height) svg.setAttribute('height', height);
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        children.forEach(([tag, attrs]) => {
+            const el = document.createElementNS(SVG_NS, tag);
+            Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+            svg.appendChild(el);
+        });
+        return svg;
+    };
+
+    const TPL_TIME_SVG = createSvgIcon('rc-ico', null, null, [
+        ['rect', { x: '3', y: '4', width: '18', height: '18', rx: '2' }],
+        ['path', { d: 'M16 2v4M8 2v4M3 10h18' }]
+    ]);
+    const TPL_DUR_SVG = createSvgIcon('rc-ico', null, null, [
+        ['circle', { cx: '12', cy: '12', r: '10' }],
+        ['path', { d: 'M12 6v6l4 2' }]
+    ]);
+    const TPL_CAL_SVG = createSvgIcon(null, '11', '11', [
+        ['rect', { x: '3', y: '4', width: '18', height: '18', rx: '2' }],
+        ['path', { d: 'M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4' }]
+    ]);
 
     const ICON_CALENDAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17M8.5 3v4M15.5 3v4"/></svg>';
     const ICON_ALERT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8.5v5"/><circle cx="12" cy="16.9" r="0.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="8.6"/></svg>';
@@ -2006,51 +2068,17 @@ const ContestRenderer = (() => {
         const dateStr = isNaN(start.getTime())
             ? 'Unknown'
             : (typeof formatContestDateTime === 'function' ? formatContestDateTime(contest.start_time) : fmtDateTime(contest.start_time));
-        const timeIco = document.createElementNS(SVG_NS, 'svg');
-        timeIco.setAttribute('class', 'rc-ico');
-        timeIco.setAttribute('viewBox', '0 0 24 24');
-        timeIco.setAttribute('fill', 'none');
-        timeIco.setAttribute('stroke', 'currentColor');
-        timeIco.setAttribute('stroke-width', '2');
-        timeIco.setAttribute('stroke-linecap', 'round');
-        timeIco.setAttribute('stroke-linejoin', 'round');
-        timeIco.setAttribute('aria-hidden', 'true');
-        const r1 = document.createElementNS(SVG_NS, 'rect');
-        r1.setAttribute('x', '3');
-        r1.setAttribute('y', '4');
-        r1.setAttribute('width', '18');
-        r1.setAttribute('height', '18');
-        r1.setAttribute('rx', '2');
-        const p1 = document.createElementNS(SVG_NS, 'path');
-        p1.setAttribute('d', 'M16 2v4M8 2v4M3 10h18');
-        timeIco.append(r1, p1);
         const timeSpan = document.createElement('span');
         timeSpan.textContent = dateStr;
-        timeItem.append(timeIco, timeSpan);
+        timeItem.append(TPL_TIME_SVG.cloneNode(true), timeSpan);
 
         const durItem = document.createElement('span');
         durItem.className = 'rc-meta-item';
         const durStr = contest.duration ? ContestHelpers.formatDuration(contest.duration) : '';
         if (durStr) {
-            const durIco = document.createElementNS(SVG_NS, 'svg');
-            durIco.setAttribute('class', 'rc-ico');
-            durIco.setAttribute('viewBox', '0 0 24 24');
-            durIco.setAttribute('fill', 'none');
-            durIco.setAttribute('stroke', 'currentColor');
-            durIco.setAttribute('stroke-width', '2');
-            durIco.setAttribute('stroke-linecap', 'round');
-            durIco.setAttribute('stroke-linejoin', 'round');
-            durIco.setAttribute('aria-hidden', 'true');
-            const c1 = document.createElementNS(SVG_NS, 'circle');
-            c1.setAttribute('cx', '12');
-            c1.setAttribute('cy', '12');
-            c1.setAttribute('r', '10');
-            const p2 = document.createElementNS(SVG_NS, 'path');
-            p2.setAttribute('d', 'M12 6v6l4 2');
-            durIco.append(c1, p2);
             const durSpan = document.createElement('span');
             durSpan.textContent = durStr;
-            durItem.append(durIco, durSpan);
+            durItem.append(TPL_DUR_SVG.cloneNode(true), durSpan);
             bot.append(timeItem, durItem);
         } else {
             bot.append(timeItem);
@@ -2067,27 +2095,10 @@ const ContestRenderer = (() => {
                 calLink.className = 'rc-cal-btn';
                 calLink.title = 'Add to Google Calendar';
 
-                const calIco = document.createElementNS(SVG_NS, 'svg');
-                calIco.setAttribute('viewBox', '0 0 24 24');
-                calIco.setAttribute('width', '11');
-                calIco.setAttribute('height', '11');
-                calIco.setAttribute('fill', 'none');
-                calIco.setAttribute('stroke', 'currentColor');
-                calIco.setAttribute('stroke-width', '2');
-                const calRect = document.createElementNS(SVG_NS, 'rect');
-                calRect.setAttribute('x', '3');
-                calRect.setAttribute('y', '4');
-                calRect.setAttribute('width', '18');
-                calRect.setAttribute('height', '18');
-                calRect.setAttribute('rx', '2');
-                const calPath = document.createElementNS(SVG_NS, 'path');
-                calPath.setAttribute('d', 'M16 2v4M8 2v4M3 10h18M12 14v4M10 16h4');
-                calIco.append(calRect, calPath);
-
                 const calText = document.createElement('span');
                 calText.textContent = '+Cal';
 
-                calLink.append(calIco, calText);
+                calLink.append(TPL_CAL_SVG.cloneNode(true), calText);
                 calLink.addEventListener('click', (e) => e.stopPropagation());
                 bot.appendChild(calLink);
             }
@@ -2206,19 +2217,40 @@ const ContestRenderer = (() => {
     function setTab(tab) {
         if (tab !== 'near' && tab !== 'later') return;
         activeTab = tab;
+        showAllContests = false;
         syncTabs();
         renderCurrentTab();
     }
 
     function buildItems(items, empty) {
         const frag = document.createDocumentFragment();
-        const cards = ContestSortFilter.sortByTime(items).map(createCard).filter(Boolean);
+        const sorted = ContestSortFilter.sortByTime(items).filter(c => c && c.site);
 
-        if (!cards.length) {
+        if (!sorted.length) {
             frag.appendChild(stateBlock(empty));
             return frag;
         }
-        cards.forEach(card => frag.appendChild(card));
+
+        const shouldSlice = !showAllContests && !searchQuery && sorted.length > INITIAL_CONTEST_LIMIT;
+        const displayItems = shouldSlice ? sorted.slice(0, INITIAL_CONTEST_LIMIT) : sorted;
+
+        displayItems.forEach(contest => {
+            const card = createCard(contest);
+            if (card) frag.appendChild(card);
+        });
+
+        if (shouldSlice) {
+            const remaining = sorted.length - INITIAL_CONTEST_LIMIT;
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'radar-more-btn';
+            moreBtn.textContent = `Show all ${sorted.length} contests (+${remaining} more)`;
+            moreBtn.addEventListener('click', () => {
+                showAllContests = true;
+                renderCurrentTab();
+            });
+            frag.appendChild(moreBtn);
+        }
         return frag;
     }
 
@@ -2228,6 +2260,8 @@ const ContestRenderer = (() => {
     function renderCurrentTab() {
         const list = $('contest-list');
         if (!list) return;
+        listDirty = false;
+        pendingError = null;
         const isNear = activeTab === 'near';
         const baseItems = isNear ? cachedNear : cachedLater;
         const filtered = filterList(baseItems);
@@ -2292,6 +2326,7 @@ const ContestRenderer = (() => {
         if (!list) return;
 
         const items = Array.isArray(contests) ? contests : [];
+        pendingError = null;
 
         if (!items.length) {
             cachedNear = [];
@@ -2299,15 +2334,20 @@ const ContestRenderer = (() => {
             syncTabs();
             syncNavBadge();
             updatePlatformCounts([]);
-            list.replaceChildren(stateBlock({
-                icon: ICON_CALENDAR,
-                title: 'Radar is clear',
-                sub: 'Nothing scheduled right now — a good moment for a practice session.',
-                actionLabel: 'Start a session',
-                onAction: focusInstead,
-                secondaryLabel: 'Refresh',
-                onSecondary: btn => ContestListModule.refresh(btn)
-            }));
+            if (ViewModule.get() === 'contests') {
+                listDirty = false;
+                list.replaceChildren(stateBlock({
+                    icon: ICON_CALENDAR,
+                    title: 'Radar is clear',
+                    sub: 'Nothing scheduled right now — a good moment for a practice session.',
+                    actionLabel: 'Start a session',
+                    onAction: focusInstead,
+                    secondaryLabel: 'Refresh',
+                    onSecondary: btn => ContestListModule.refresh(btn)
+                }));
+            } else {
+                listDirty = true;
+            }
             NextUpModule.update([]);
             return;
         }
@@ -2328,13 +2368,23 @@ const ContestRenderer = (() => {
         syncTabs();
         syncNavBadge();
         updatePlatformCounts(cachedLater);
-        renderCurrentTab();
+        if (ViewModule.get() === 'contests') {
+            renderCurrentTab();
+        } else {
+            listDirty = true;
+        }
         NextUpModule.update(items);
     }
 
     function renderError(msg) {
         const list = $('contest-list');
         if (!list) return;
+        if (ViewModule.get() !== 'contests') {
+            pendingError = msg;
+            return;
+        }
+        pendingError = null;
+        listDirty = false;
         list.replaceChildren(stateBlock({
             icon: ICON_ALERT,
             title: 'Radar offline',
@@ -2345,6 +2395,15 @@ const ContestRenderer = (() => {
             onSecondary: focusInstead,
             isError: true
         }));
+    }
+
+    function onViewShow() {
+        syncTabs();
+        if (pendingError !== null) {
+            renderError(pendingError);
+        } else if (listDirty) {
+            renderCurrentTab();
+        }
     }
 
     function setLoadingState() {
@@ -2364,10 +2423,12 @@ const ContestRenderer = (() => {
 
     /** Re-label countdowns in place so scrolling position survives a refresh. */
     function refreshTimes() {
-        document.querySelectorAll('.contest-card[data-start]').forEach(card => {
-            const node = card.querySelector('.contest-duration');
-            if (node) node.textContent = timingLabel(card.dataset.start, Number(card.dataset.dur));
-        });
+        if (ViewModule.get() === 'contests') {
+            document.querySelectorAll('.contest-card[data-start]').forEach(card => {
+                const node = card.querySelector('.contest-duration');
+                if (node) node.textContent = timingLabel(card.dataset.start, Number(card.dataset.dur));
+            });
+        }
         syncNavBadge();
         NextUpModule.refresh();
     }
@@ -2389,6 +2450,7 @@ const ContestRenderer = (() => {
                 document.querySelectorAll('.pfilter').forEach(b => b.classList.remove('is-active'));
                 btn.classList.add('is-active');
                 selectedPlatform = btn.dataset.platform;
+                showAllContests = false;
                 renderCurrentTab();
             });
         });
@@ -2398,6 +2460,7 @@ const ContestRenderer = (() => {
         if (searchInput) {
             searchInput.addEventListener('input', () => {
                 searchQuery = searchInput.value.trim();
+                showAllContests = false;
                 if (searchClear) searchClear.hidden = !searchQuery;
                 renderCurrentTab();
             });
@@ -2409,6 +2472,7 @@ const ContestRenderer = (() => {
                     searchInput.focus();
                 }
                 searchQuery = '';
+                showAllContests = false;
                 searchClear.hidden = true;
                 renderCurrentTab();
             });
@@ -2421,7 +2485,7 @@ const ContestRenderer = (() => {
 
     return {
         init, render, renderCurrentTab, renderError, setLoadingState,
-        refreshTimes, getActive, timingLabel, urgencyFor
+        refreshTimes, getActive, timingLabel, urgencyFor, onViewShow
     };
 })();
 // ══════════════════════════════════════════════════════
@@ -3045,6 +3109,10 @@ const StorageBridge = (() => {
                     LeetCodeDailyModule.syncFromStorage();
                 }
 
+                if (changes.ff_practice_queue) {
+                    PracticeQueueModule.render();
+                }
+
                 if (changes[SESSIONS_KEY]) {
                     TimerUIModule.refreshStats();
                     PracticeLedgerUI.render();
@@ -3080,9 +3148,6 @@ const StorageBridge = (() => {
 // ══════════════════════════════════════════════════════
 
 document.addEventListener('DOMContentLoaded', async () => {
-    // Theme first — every other surface inherits its palette.
-    await ThemeModule.loadTheme();
-
     // Every theme picker (settings grid + intro swatches) drives one module.
     document.querySelectorAll('.theme-card').forEach(card => {
         card.addEventListener('click', () => ThemeModule.applyTheme(card.dataset.ffTheme));
@@ -3106,9 +3171,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     ReminderSettingsModule.init();
     PageFXModule.init();
     ContestRenderer.init();
-    LeetCodeDailyModule.init();
-    PracticeLedgerUI.init();
-    PracticeQueueModule.init();
     StorageBridge.init();
     ContestListModule.showTimezone();
     InkBar.track(document.querySelector('.nav'), '.nav-ink', '.nav-tab');
@@ -3117,14 +3179,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('refresh-btn')?.addEventListener('click', e => ContestListModule.refresh(e.currentTarget));
     $('timer-reset')?.addEventListener('click', () => TimerActions.reset());
 
-    await TimerRecovery.recover();
-    await TimerUIModule.refreshStats();
+    // Run independent startup storage reads in parallel so the popup becomes
+    // interactive without serialized storage roundtrips.
+    await Promise.all([
+        ThemeModule.loadTheme(),
+        TimerRecovery.recover(),
+        TimerUIModule.refreshStats(),
+        OnboardingModule.maybeShow()
+    ]);
 
-    ContestListModule.load();
-    ContestListModule.startAutoRefresh();
-
-    await OnboardingModule.maybeShow();
     document.body.classList.add('is-ready');
+
+    // Initialize secondary views/network fetches after first paint.
+    requestAnimationFrame(() => {
+        LeetCodeDailyModule.init();
+        PracticeLedgerUI.init();
+        PracticeQueueModule.init();
+        ContestListModule.load();
+        ContestListModule.startAutoRefresh();
+    });
 });
 
 window.addEventListener('beforeunload', () => {

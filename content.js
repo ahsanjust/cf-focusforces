@@ -74,6 +74,7 @@
     let zenTimerInterval = null;
     let zenScrollListener = null;
     let zenKeydownListener = null;
+    let zenResizeListener = null;
     let zenTargetNode = null;
     let zenTargetOrigParent = null;
     let zenTargetOrigSibling = null;
@@ -214,6 +215,9 @@
     }
 
     function applyStyleTag(css) {
+        if (ffStyleEl && ffStyleEl.isConnected && ffStyleEl.textContent === css) {
+            return;
+        }
         if (ffStyleEl) ffStyleEl.remove();
         ffStyleEl = document.createElement('style');
         ffStyleEl.id = 'ff-theme-css';
@@ -257,8 +261,16 @@
         });
     }
 
-    // Watch for <body> being replaced entirely (some CF pages re-render).
-    themeGuard = new MutationObserver(ensureThemeApplied);
+    // Watch for <body> being replaced entirely (some CF pages re-render),
+    // coalescing callbacks to at most once per animation frame.
+    let themeGuardRaf = null;
+    themeGuard = new MutationObserver(() => {
+        if (themeGuardRaf !== null) return;
+        themeGuardRaf = requestAnimationFrame(() => {
+            themeGuardRaf = null;
+            ensureThemeApplied();
+        });
+    });
     themeGuard.observe(document.documentElement, { childList: true });
 
     // Re-apply the theme after client-side (History API) navigations so the
@@ -611,10 +623,13 @@
         const snippet = document.getElementById('ff-zen-prob-title');
         if (snippet) snippet.textContent = getZenPageTitle(zenPageType);
 
-        // Submission is a top-level action: it must not depend on the
-        // companion rail (which the user may have hidden).
+        // Submission is a top-level action: show only on problem pages where a
+        // submit form or Codeforces submit route exists.
+        const canQuickSubmit = zenPageType === 'problem' && (PLATFORM === 'codeforces' || Boolean(findSubmitForm()));
         const submitBtn = document.getElementById('ff-zen-submit-btn');
-        if (submitBtn) submitBtn.hidden = zenPageType !== 'problem';
+        if (submitBtn) submitBtn.hidden = !canQuickSubmit;
+        const quickSubmitCard = document.querySelector('.ff-zen-rail-submit');
+        if (quickSubmitCard) quickSubmitCard.style.display = canQuickSubmit ? '' : 'none';
 
         const hasRail = zenHasCompanionContent();
         const railBtn = document.getElementById('ff-zen-rail-btn');
@@ -827,6 +842,30 @@
         const inputs = document.querySelectorAll('.sample-test .input, .sample-tests .input');
         const outputs = document.querySelectorAll('.sample-test .output, .sample-tests .output');
 
+        const bindCopy = (btn, preEl) => {
+            btn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const text = (typeof ZenUtils !== 'undefined')
+                    ? ZenUtils.cleanSampleText(preEl.textContent)
+                    : preEl.textContent.trim();
+                try {
+                    await navigator.clipboard.writeText(text);
+                    btn.classList.add('copied');
+                    const label = btn.querySelector('span');
+                    if (label) label.textContent = '✓ Copied!';
+                    else btn.textContent = '✓ Copied!';
+                    setTimeout(() => {
+                        btn.classList.remove('copied');
+                        if (label) label.textContent = 'Copy';
+                        else btn.textContent = 'Copy';
+                    }, 1800);
+                } catch (err) {
+                    console.debug('Failed to copy sample test', err);
+                }
+            });
+        };
+
         const attach = (container, type) => {
             if (container.querySelector('.ff-zen-copy-btn')) return;
             const titleEl = container.querySelector('.title');
@@ -841,25 +880,7 @@
                 <span>Copy</span>
             `;
             btn.title = `Copy ${type} to clipboard`;
-
-            btn.addEventListener('click', async (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const text = (typeof ZenUtils !== 'undefined')
-                    ? ZenUtils.cleanSampleText(preEl.textContent)
-                    : preEl.textContent.trim();
-                try {
-                    await navigator.clipboard.writeText(text);
-                    btn.classList.add('copied');
-                    btn.querySelector('span').textContent = '✓ Copied!';
-                    setTimeout(() => {
-                        btn.classList.remove('copied');
-                        btn.querySelector('span').textContent = 'Copy';
-                    }, 1800);
-                } catch (err) {
-                    console.debug('Failed to copy sample test', err);
-                }
-            });
+            bindCopy(btn, preEl);
 
             if (titleEl) {
                 titleEl.appendChild(btn);
@@ -883,12 +904,7 @@
                     btn.className = 'ff-zen-copy-btn';
                     btn.style.marginLeft = 'auto';
                     btn.innerHTML = `<span>Copy</span>`;
-                    btn.addEventListener('click', async () => {
-                        await navigator.clipboard.writeText(pre.textContent.trim());
-                        btn.classList.add('copied');
-                        btn.textContent = '✓ Copied!';
-                        setTimeout(() => { btn.classList.remove('copied'); btn.textContent = 'Copy'; }, 1800);
-                    });
+                    bindCopy(btn, pre);
                     h3.style.display = 'flex';
                     h3.style.alignItems = 'center';
                     h3.appendChild(btn);
@@ -922,8 +938,13 @@
             };
 
         let contestName = '';
-        const contestLink = document.querySelector('a[href*="/contest/"]');
-        if (contestLink && contestLink.textContent) contestName = contestLink.textContent.trim();
+        const contestLink = [...document.querySelectorAll('#sidebar .roundbox a[href*="/contest/"], #sidebar .roundbox a[href*="/gym/"], a[href*="/contest/"]')]
+            .find(a => {
+                const href = a.getAttribute('href') || '';
+                const text = (a.textContent || '').trim();
+                return text && !/\/(?:submit|standings|status|my|customtest)\b/i.test(href);
+            });
+        if (contestLink) contestName = contestLink.textContent.trim();
 
         const card = document.createElement('div');
         card.className = 'ff-zen-header-card';
@@ -1063,6 +1084,7 @@
             sections.forEach(({ id, label, selector }) => {
                 const el = document.querySelector(selector);
                 if (!el) return;
+                if (id === 'ff-zen-submit-dock' && el.style.display === 'none') return;
                 if (!el.id) el.id = id;
                 addLink(label, el);
             });
@@ -1297,12 +1319,12 @@
             submitDock.style.display = 'none';
             zenCanvasEl.appendChild(submitDock);
 
-            buildTableOfContents();
             if (zenPageType === 'problem') {
                 relocateZenBoxes(true);
                 enhanceProblemHeader();
                 attachSampleCopyButtons();
             }
+            buildTableOfContents();
             updateZenHudMeta();
         } else {
             if (zenTargetNode && zenTargetOrigParent && zenTargetOrigParent.isConnected) {
@@ -1391,7 +1413,9 @@
             });
             syncZenRailVisibility();
         } else if (zenRelocated.length) {
-            zenRelocated.forEach(({ box, parent, next }) => {
+            // Restore in reverse order and guard the reference sibling so adjacent
+            // relocated boxes never trigger NotFoundError on insertBefore.
+            [...zenRelocated].reverse().forEach(({ box, parent, next }) => {
                 const cap = box.querySelector?.('.caption');
                 if (cap && cap.dataset.ffZen) {
                     if (cap.dataset.origText) cap.textContent = cap.dataset.origText;
@@ -1399,7 +1423,8 @@
                     delete cap.dataset.origText;
                 }
                 if (parent && parent.isConnected) {
-                    parent.insertBefore(box, next);
+                    const ref = next && next.parentNode === parent ? next : null;
+                    parent.insertBefore(box, ref);
                 } else {
                     const sidebar = document.getElementById('sidebar');
                     (sidebar || document.body).appendChild(box);
@@ -1436,6 +1461,12 @@
         });
 
         if (enabled) {
+            if (document.readyState === 'loading') {
+                // Keep ff-zen-mode-active class on <body> immediately to avoid
+                // FOUC, and build the workspace once DOMContentLoaded guarantees
+                // #sidebar, .sample-test, and the full statement are parsed.
+                return;
+            }
             ensureZenHud();
             setupZenWorkspace(true);
 
@@ -1447,6 +1478,10 @@
                 zenKeydownListener = onZenKeyDown;
                 window.addEventListener('keydown', zenKeydownListener);
             }
+            if (!zenResizeListener) {
+                zenResizeListener = () => updateZenHudMeta();
+                window.addEventListener('resize', zenResizeListener, { passive: true });
+            }
             if (!zenTimerInterval) {
                 updateZenTimerDisplay();
                 zenTimerInterval = setInterval(() => updateZenTimerDisplay(), 1000);
@@ -1454,8 +1489,8 @@
 
             updateZenHudMeta();
         } else {
-            setupZenWorkspace(false);
             relocateZenBoxes(false);
+            setupZenWorkspace(false);
 
             if (zenHudEl) {
                 zenHudEl.remove();
@@ -1472,6 +1507,10 @@
             if (zenKeydownListener) {
                 window.removeEventListener('keydown', zenKeydownListener);
                 zenKeydownListener = null;
+            }
+            if (zenResizeListener) {
+                window.removeEventListener('resize', zenResizeListener);
+                zenResizeListener = null;
             }
             if (zenTimerInterval) {
                 clearInterval(zenTimerInterval);
@@ -1579,6 +1618,9 @@
                 syncZenRailVisibility();
             }
         }
+
+        if (card.dataset.ffInitialized === 'true') return;
+        card.dataset.ffInitialized = 'true';
 
         const topicsContainer = card.querySelector('#ff-scout-topics');
         const ratingContainer = card.querySelector('#ff-scout-rating');
@@ -1704,9 +1746,11 @@
         if (ffAbortCtrl) { ffAbortCtrl.abort(); ffAbortCtrl = null; }
         if (ffTimeout) { clearTimeout(ffTimeout); ffTimeout = null; }
 
+        let ffObsRaf = null;
         const stopPolling = () => {
             if (ffPoll) { clearInterval(ffPoll); ffPoll = null; }
             if (ffObs) { ffObs.disconnect(); ffObs = null; }
+            if (ffObsRaf !== null) { cancelAnimationFrame(ffObsRaf); ffObsRaf = null; }
         };
 
         const onTagsFoundFromDom = () => {
@@ -1791,7 +1835,11 @@
         });
 
     ffObs = new MutationObserver(() => {
-        if (processTagsFromDOM()) onTagsFoundFromDom();
+        if (ffObsRaf !== null) return;
+        ffObsRaf = requestAnimationFrame(() => {
+            ffObsRaf = null;
+            if (processTagsFromDOM()) onTagsFoundFromDom();
+        });
     });
     ffPoll = setInterval(() => {
         if (processTagsFromDOM()) onTagsFoundFromDom();

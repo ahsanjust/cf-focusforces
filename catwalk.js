@@ -248,8 +248,6 @@
   will-change: transform;
   pointer-events: auto;
   cursor: pointer;
-  filter: drop-shadow(0 2px 5px var(--paws-cat-shadow, rgba(0,0,0,0.12)));
-  transition: filter 0.2s ease;
 }
 
 .ff-cat-figure {
@@ -296,9 +294,7 @@
   letter-spacing: 0.01em;
   padding: 3px 8px;
   border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06);
   white-space: normal;
   text-align: center;
   width: max-content;

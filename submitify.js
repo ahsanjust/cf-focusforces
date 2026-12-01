@@ -214,7 +214,8 @@
             targetForm.setAttribute('target', '_blank');
         }
 
-        const submitBtn = document.querySelector('.submit') || targetForm?.querySelector('input[type="submit"]');
+        const submitBtn = targetForm?.querySelector('.submit, input[type="submit"], button[type="submit"]')
+            || document.querySelector('.submit');
 
         // ── Update Code Statistics ──────────────────────
         function updateStats() {
@@ -255,6 +256,7 @@
             if (window.confirm('Clear all code and discard draft?')) {
                 textarea.value = '';
                 updateStats();
+                draftBadge.classList.remove('restored', 'saving');
                 draftBadge.textContent = 'Draft cleared';
                 try {
                     await chrome.storage.local.remove(storageKey);
@@ -265,6 +267,7 @@
         // ── Draft Persistence ───────────────────────────
         let saveTimeout = null;
         function triggerSaveDraft() {
+            draftBadge.classList.remove('restored');
             draftBadge.textContent = 'Saving…';
             draftBadge.classList.add('saving');
             if (saveTimeout) clearTimeout(saveTimeout);
@@ -373,7 +376,7 @@
         const select = await initCompilerMemory(targetForm);
 
         // ── Language-specific notices ───────────────────
-        const noticeEl = document.querySelector('.programTypeNotice');
+        const noticeEl = targetForm?.querySelector('.programTypeNotice') || document.querySelector('.programTypeNotice');
         if (noticeEl && select) {
             const pypyIds = new Set([7, 31, 70]);
             function updateNotice() {

@@ -5,8 +5,6 @@
    themes, one visual language. Nothing here is decorative without a job.
    ══════════════════════════════════════════════════════════════════════════ */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 *, *::before, *::after { box-sizing: border-box; }
 
 /* ══ THEME 1 · PAPER — warm drafting paper, indigo ink ═══════════════════ */
@@ -184,8 +182,8 @@
   --r-full: 999px;
   --e-out: cubic-bezier(0.16, 1, 0.3, 1);
   --e-io: cubic-bezier(0.4, 0, 0.2, 1);
-  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Roboto Mono', monospace;
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
   --focus-ring: 0 0 0 2px var(--app), 0 0 0 4px var(--accent);
   --p-cf: #2361bf;
   --p-atc: #b04a12;
@@ -236,20 +234,15 @@ body {
   transition: background 0.3s var(--e-io), color 0.3s var(--e-io);
 }
 
-/* Atmospheric light: two faint sources + a 24px measuring grid that fades
-   below the deck. Reads as depth and calibration, never as decoration. */
+/* Subtle static atmospheric tint above --app without mask/grid overdraw. */
 .ambient {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(120% 52% at 102% -6%, var(--ambient-1), transparent 62%),
-    radial-gradient(96% 48% at -12% 104%, var(--ambient-2), transparent 60%),
-    repeating-linear-gradient(0deg, var(--grid-line) 0 1px, transparent 1px 24px),
-    repeating-linear-gradient(90deg, var(--grid-line) 0 1px, transparent 1px 24px);
-  -webkit-mask-image: radial-gradient(135% 88% at 50% -12%, #000 0%, transparent 74%);
-  mask-image: radial-gradient(135% 88% at 50% -12%, #000 0%, transparent 74%);
+    radial-gradient(110% 48% at 100% -8%, var(--ambient-1), transparent 62%),
+    radial-gradient(90% 44% at -10% 104%, var(--ambient-2), transparent 60%);
 }
 
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
@@ -343,9 +336,7 @@ kbd {
   gap: 10px;
   height: 54px;
   padding: 0 12px 0 13px;
-  background: var(--rail-bg);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: var(--surface);
   border-bottom: 1px solid var(--line-soft);
 }
 
@@ -590,23 +581,21 @@ kbd {
 .view {
   position: absolute;
   inset: 0;
-  display: flex;
+  display: none;
   flex-direction: column;
   gap: 9px;
   padding: 10px 12px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(8px) scale(0.996);
-  pointer-events: none;
-  transition: opacity 0.2s var(--e-io), transform 0.32s var(--e-out), visibility 0.2s linear;
 }
 .view.is-active {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  pointer-events: auto;
+  display: flex;
+  animation: view-in 0.14s var(--e-out);
+}
+
+@keyframes view-in {
+  from { opacity: 0.72; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
 }
 
 #view-focus {
@@ -614,8 +603,6 @@ kbd {
   overflow-x: hidden;
   gap: 6px;
   padding: 6px 10px 8px;
-  display: flex;
-  flex-direction: column;
 }
 
 #view-queue {
@@ -623,8 +610,6 @@ kbd {
   overflow-x: hidden;
   gap: 12px;
   padding: 12px 12px 20px;
-  display: flex;
-  flex-direction: column;
 }
 
 #view-settings {
@@ -637,17 +622,6 @@ kbd {
   padding: 12px 12px 28px;
   overflow: visible;
   height: auto;
-}
-
-/* Staggered entrance — plays once per activation, never on idle re-renders. */
-.view.is-active > * { animation: rise 0.46s var(--e-out) both; }
-.view.is-active > *:nth-child(2) { animation-delay: 0.045s; }
-.view.is-active > *:nth-child(3) { animation-delay: 0.085s; }
-.view.is-active > *:nth-child(4) { animation-delay: 0.12s; }
-
-@keyframes rise {
-  from { opacity: 0; transform: translateY(10px); }
-  to   { opacity: 1; transform: none; }
 }
 
 /* ═════════════════════════════════════════════════════════════════════════
@@ -905,8 +879,8 @@ kbd {
 #timer-card.is-danger .well {
   box-shadow: var(--well-shadow), inset 0 0 46px var(--bad-soft);
 }
-#timer-card.is-danger .dial-progress { stroke: var(--bad); filter: drop-shadow(0 0 7px var(--bad-soft)); }
-#timer-card.is-danger .dial-head { fill: var(--bad); filter: drop-shadow(0 0 8px var(--bad)); }
+#timer-card.is-danger .dial-progress { stroke: var(--bad); }
+#timer-card.is-danger .dial-head { fill: var(--bad); }
 #timer-card.is-danger .dial-track { stroke: var(--bad-soft); }
 #timer-card.is-danger .dial-num { fill: var(--bad); opacity: 0.5; }/* ── Center readout ───────────────────────────────────────────────────── */
 .readout {
@@ -1371,8 +1345,11 @@ kbd {
   border-radius: var(--r-md);
   background: var(--surface);
   box-shadow: var(--shadow-1), var(--inset-hi);
+  content-visibility: auto;
+  contain-intrinsic-size: 0 74px;
+  contain: layout style;
   cursor: pointer;
-  transition: transform 0.2s var(--e-out), border-color 0.2s var(--e-io), box-shadow 0.24s var(--e-out), background 0.2s var(--e-io);
+  transition: transform 0.16s var(--e-out), border-color 0.16s var(--e-io), background 0.16s var(--e-io);
 }
 .radar-row::after {
   content: '';
@@ -1637,6 +1614,26 @@ kbd {
 }
 .state-action.ghost:hover { border-color: var(--line-strong); color: var(--ink); }
 
+.radar-more-btn {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s var(--e-io), color 0.16s var(--e-io), background 0.16s var(--e-io);
+}
+.radar-more-btn:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .list-foot {
   flex: 0 0 auto;
   display: flex;
@@ -1744,10 +1741,8 @@ kbd {
   inset: 0;
   z-index: 8;
   background: var(--scrim);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
   opacity: 0;
-  transition: opacity 0.3s var(--e-io);
+  transition: opacity 0.18s var(--e-io);
 }
 .scrim.is-open { opacity: 1; }
 .scrim[hidden] { display: none; }
@@ -1773,9 +1768,7 @@ kbd {
   gap: 10px;
   height: 54px;
   padding: 0 12px;
-  background: var(--rail-bg);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: var(--surface);
   border-bottom: 1px solid var(--line-soft);
 }
 
