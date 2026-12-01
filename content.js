@@ -372,14 +372,17 @@
     });
 
     // ── API Layer ─────────────────────────────────────
-    async function fetchProblemFromApi(contestId, index, cancelSignal) {
+    async function fetchProblemFromApi(contestId, index, cancelSignal, options = {}) {
+        const { canQueryStandings = true, canFallbackToProblemset = true } = options;
+        if (!index || contestId === null || !Number.isFinite(contestId)) return null;
+
         const normalizedIndex = index.toUpperCase();
         const withCancel = (timeoutMs) =>
             cancelSignal
                 ? AbortSignal.any([cancelSignal, AbortSignal.timeout(timeoutMs)])
                 : AbortSignal.timeout(timeoutMs);
 
-        if (contestId !== null) {
+        if (canQueryStandings) {
             try {
                 const res = await fetch(
                     `https://codeforces.com/api/contest.standings?contestId=${contestId}&from=1&count=1`,
@@ -395,9 +398,12 @@
                     }
                 }
             } catch (e) {
+                if (e.name === 'AbortError') throw e;
                 console.debug('contest.standings API failed:', String(e));
             }
         }
+
+        if (!canFallbackToProblemset) return null;
 
         if (!problemCachePromise) {
             problemCachePromise = (async () => {
@@ -420,30 +426,48 @@
         }
         const problems = await problemCachePromise;
         return problems.find(p =>
-            String(p.index).toUpperCase() === normalizedIndex &&
-            (contestId === null || Number(p.contestId) === contestId)
-        );
+            Number(p.contestId) === contestId &&
+            String(p.index).toUpperCase() === normalizedIndex
+        ) || null;
     }
 
     function getProblemIdentity() {
         const holder = document.querySelector('.problemindexholder');
+        const holderIndex = holder?.getAttribute('problemindex');
+
+        if (typeof classifyProblemSource === 'function') {
+            const source = classifyProblemSource(window.location.pathname);
+            return {
+                ...source,
+                index: (source.index || holderIndex || '').toUpperCase()
+            };
+        }
+
         const parts = window.location.pathname.split('/').filter(Boolean);
-        let contestId = null, index = holder?.getAttribute('problemindex');
+        let contestId = null, index = holderIndex;
+        let kind = 'other';
 
         if (parts[0] === 'problemset' && parts[1] === 'problem') {
             contestId = Number(parts[2]);
             index = index || parts[3];
+            kind = 'problemset';
         } else if (parts[0] === 'contest' || parts[0] === 'gym') {
             contestId = Number(parts[1]);
             index = index || parts[3];
+            kind = parts[0];
         } else if (parts[0] === 'group' && parts[2] === 'contest') {
             contestId = Number(parts[3]);
             index = index || parts[5];
+            kind = 'group';
         }
 
+        const validContestId = Number.isFinite(contestId) ? contestId : null;
         return {
-            contestId: Number.isFinite(contestId) ? contestId : null,
-            index: (index || '').toUpperCase()
+            contestId: validContestId,
+            index: (index || '').toUpperCase(),
+            kind,
+            canQueryStandings: validContestId !== null && (kind === 'contest' || kind === 'problemset' || kind === 'gym' || kind === 'group'),
+            canFallbackToProblemset: validContestId !== null && (kind === 'contest' || kind === 'problemset')
         };
     }
 
@@ -1607,13 +1631,20 @@
             ratingContainer.classList.add('ff-hidden');
         };
 
-        const markProcessed = (hasTopics, hasRating) => {
-            noTagsLabel.classList.add('ff-hidden');
-            if (hasTopics) btnTopics.disabled = false;
-            if (hasRating) btnRating.disabled = false;
-        };
+        const applyScoutAvailability = (hasTopics, hasRating) => {
+            btnTopics.disabled = !hasTopics;
+            btnRating.disabled = !hasRating;
+            btnTopics.textContent = 'Get Tags';
+            btnRating.textContent = 'Get Rating';
+            btnTopics.title = hasTopics ? '' : 'No tags available';
+            btnRating.title = hasRating ? '' : 'No rating available';
 
-        let apiFailed = false;
+            const hasAnyData = hasTopics || hasRating;
+            noTagsLabel.classList.toggle('ff-hidden', hasAnyData);
+            if (!hasAnyData) {
+                noTagsLabel.textContent = 'Analyzing problem...';
+            }
+        };
 
         const processTagsFromDOM = () => {
             if (tagsProcessed) return true;
@@ -1624,27 +1655,39 @@
             const tags = [...tagBox.querySelectorAll('span.tag-box')];
             if (!tags.length) return false;
 
+            const parsedTopics = [];
+            let parsedRating = null;
+
+            tags.forEach(tag => {
+                const rawText = tag.textContent.trim();
+                const rawTitle = tag.getAttribute('title') || '';
+                const classified = typeof classifyDomTag === 'function'
+                    ? classifyDomTag(rawText, rawTitle)
+                    : (rawTitle.toLowerCase() === 'difficulty' || /^\*\s*\d+$/.test(rawText)
+                        ? { kind: 'rating', rating: rawText }
+                        : (rawText ? { kind: 'topic', tag: rawText } : { kind: 'ignore' }));
+
+                if (classified.kind === 'rating' && parsedRating === null) {
+                    parsedRating = classified.rating;
+                } else if (classified.kind === 'topic') {
+                    parsedTopics.push(classified.tag);
+                }
+            });
+
+            const hasTopics = parsedTopics.length > 0;
+            const hasRating = parsedRating !== null;
+            if (!hasTopics && !hasRating) return false;
+
             if (tagBox.classList.contains('sidebox')) {
                 tagBox.style.display = 'none';
                 syncZenRailVisibility();
             }
 
             clearContainers();
-            let hasTopics = false, hasRating = false;
+            parsedTopics.forEach(t => topicsContainer.appendChild(createCategorizedTagElement(t)));
+            if (hasRating) ratingContainer.appendChild(createRatingElement(parsedRating));
 
-            tags.forEach(tag => {
-                const title = (tag.getAttribute('title') || '').toLowerCase();
-                const text = tag.textContent.trim();
-                if (title === 'difficulty' || text.startsWith('*')) {
-                    ratingContainer.appendChild(createRatingElement(text));
-                    hasRating = true;
-                } else {
-                    topicsContainer.appendChild(createCategorizedTagElement(text));
-                    hasTopics = true;
-                }
-            });
-
-            markProcessed(hasTopics, hasRating);
+            applyScoutAvailability(hasTopics, hasRating);
             tagsProcessed = true;
             return true;
         };
@@ -1673,92 +1716,73 @@
                 return;
             }
 
-            apiFailed = false;
-            noTagsLabel.textContent = 'Fetching from API...';
+            const identity = getProblemIdentity();
+            if (!identity.index || (!identity.canQueryStandings && !identity.canFallbackToProblemset)) {
+                applyScoutAvailability(false, false);
+                return;
+            }
+
+            noTagsLabel.classList.remove('ff-hidden');
+            noTagsLabel.textContent = 'Analyzing problem...';
             btnTopics.disabled = btnRating.disabled = true;
             btnTopics.classList.add('loading');
             btnRating.classList.add('loading');
 
-        ffAbortCtrl = new AbortController();
-        const { signal } = ffAbortCtrl;
+            ffAbortCtrl = new AbortController();
+            const { signal } = ffAbortCtrl;
 
-        try {
-            const { contestId, index } = getProblemIdentity();
-            if (!index) throw new Error('No index');
+            try {
+                const problem = await fetchProblemFromApi(identity.contestId, identity.index, signal, {
+                    canQueryStandings: identity.canQueryStandings,
+                    canFallbackToProblemset: identity.canFallbackToProblemset
+                });
+                if (tagsProcessed) return;
 
-            const problem = await fetchProblemFromApi(contestId, index, signal);
-            if (!problem) throw new Error('Not found');
-            if (tagsProcessed) return;
+                if (!problem) {
+                    applyScoutAvailability(false, false);
+                    return;
+                }
 
-            clearContainers();
-            let hasTopics = false, hasRating = false;
+                const extracted = typeof extractScoutDataFromApiProblem === 'function'
+                    ? extractScoutDataFromApiProblem(problem, identity.contestId, identity.index)
+                    : {
+                        tags: Array.isArray(problem.tags) ? problem.tags.filter(Boolean) : [],
+                        rating: Number.isFinite(problem.rating) && problem.rating > 0 ? problem.rating : null,
+                        hasTopics: Array.isArray(problem.tags) && problem.tags.some(Boolean),
+                        hasRating: Number.isFinite(problem.rating) && problem.rating > 0
+                    };
 
-            (problem.tags || []).forEach(tag => {
-                topicsContainer.appendChild(createCategorizedTagElement(tag));
-                hasTopics = true;
-            });
+                clearContainers();
+                extracted.tags.forEach(tag => topicsContainer.appendChild(createCategorizedTagElement(tag)));
+                if (extracted.hasRating) ratingContainer.appendChild(createRatingElement(extracted.rating));
 
-            if (Number.isFinite(problem.rating)) {
-                ratingContainer.appendChild(createRatingElement(problem.rating));
-                hasRating = true;
+                applyScoutAvailability(extracted.hasTopics, extracted.hasRating);
+                tagsProcessed = true;
+                stopPolling();
+            } catch (e) {
+                if (e.name === 'AbortError') return;
+                console.debug(e);
+                applyScoutAvailability(false, false);
+            } finally {
+                btnTopics.classList.remove('loading');
+                btnRating.classList.remove('loading');
             }
+        };
 
-            markProcessed(hasTopics, hasRating);
-            tagsProcessed = true;
-            stopPolling();
-            if (!hasTopics && !hasRating) noTagsLabel.textContent = 'No data available.';
-        } catch (e) {
-            if (e.name === 'AbortError') return;
-            console.debug(e);
-            apiFailed = true;
-            btnTopics.disabled = btnRating.disabled = false;
-            noTagsLabel.textContent = 'Tap buttons to load.';
-        } finally {
-            btnTopics.classList.remove('loading');
-            btnRating.classList.remove('loading');
-        }
-    };
+        const toggleScoutSection = (container, button, isVisible, showLabel, hideLabel) => {
+            if (!container.childElementCount) return isVisible;
+            const nextVisible = !isVisible;
+            container.classList.toggle('ff-hidden', !nextVisible);
+            button.textContent = nextVisible ? hideLabel : showLabel;
+            return nextVisible;
+        };
 
-    const handleTopicsClick = () => {
-        if (apiFailed && !topicsContainer.childElementCount) {
-            tagsProcessed = false;
-            problemCachePromise = null;
-            loadTagsFromApi();
-            return;
-        }
-        if (topicsContainer.childElementCount) {
-            topicsVisible = !topicsVisible;
-            topicsContainer.classList.toggle('ff-hidden', !topicsVisible);
-            btnTopics.textContent = topicsVisible ? 'Hide Tags' : 'Get Tags';
-            return;
-        }
-        if (tagsProcessed && !topicsContainer.childElementCount) {
-            btnTopics.disabled = true;
-            btnTopics.textContent = 'No Tags';
-        }
-    };
-
-    const handleRatingClick = () => {
-        if (apiFailed && !ratingContainer.childElementCount) {
-            tagsProcessed = false;
-            problemCachePromise = null;
-            loadTagsFromApi();
-            return;
-        }
-        if (ratingContainer.childElementCount) {
-            ratingVisible = !ratingVisible;
-            ratingContainer.classList.toggle('ff-hidden', !ratingVisible);
-            btnRating.textContent = ratingVisible ? 'Hide Rating' : 'Get Rating';
-            return;
-        }
-        if (tagsProcessed && !ratingContainer.childElementCount) {
-            btnRating.disabled = true;
-            btnRating.textContent = 'No Rating';
-        }
-    };
-
-    btnTopics.addEventListener('click', handleTopicsClick);
-    btnRating.addEventListener('click', handleRatingClick);
+        btnTopics.addEventListener('click', () => {
+            topicsVisible = toggleScoutSection(topicsContainer, btnTopics, topicsVisible, 'Get Tags', 'Hide Tags');
+        });
+        btnRating.addEventListener('click', () => {
+            ratingVisible = toggleScoutSection(ratingContainer, btnRating, ratingVisible, 'Get Rating', 'Hide Rating');
+        });
 
     ffObs = new MutationObserver(() => {
         if (processTagsFromDOM()) onTagsFoundFromDom();

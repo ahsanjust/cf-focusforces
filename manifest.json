@@ -60,9 +60,7 @@
         "submitify-utils.js",
         "submitify.js",
         "catwalk-utils.js",
-        "catwalk.js",
-        "ac-utils.js",
-        "accelebrate.js"
+        "catwalk.js"
       ],
       "css": [
         "content.css",

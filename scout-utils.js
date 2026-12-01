@@ -145,12 +145,172 @@ function parseCodeforcesProblemPath(pathname) {
     return { contestId: null, index: null, isGym };
 }
 
+/**
+ * Classify a Codeforces problem URL path and determine which public API
+ * endpoints (if any) are valid for retrieving its metadata.
+ *
+ * @param {string} pathname
+ * @returns {{
+ *   contestId: number|null,
+ *   index: string|null,
+ *   kind: 'problemset'|'contest'|'gym'|'group'|'edu'|'acmsguru'|'other',
+ *   canQueryStandings: boolean,
+ *   canFallbackToProblemset: boolean
+ * }}
+ */
+function classifyProblemSource(pathname) {
+    const empty = {
+        contestId: null,
+        index: null,
+        kind: 'other',
+        canQueryStandings: false,
+        canFallbackToProblemset: false
+    };
+    if (!pathname) return empty;
+
+    const path = String(pathname);
+    const problemsetMatch = path.match(/^\/problemset\/problem\/(\d+)\/([a-z0-9]+)/i);
+    if (problemsetMatch) {
+        const contestId = Number(problemsetMatch[1]);
+        return {
+            contestId: Number.isFinite(contestId) ? contestId : null,
+            index: problemsetMatch[2].toUpperCase(),
+            kind: 'problemset',
+            canQueryStandings: Number.isFinite(contestId),
+            canFallbackToProblemset: Number.isFinite(contestId)
+        };
+    }
+
+    if (/^\/problemsets\/acmsguru\//i.test(path)) {
+        const acmMatch = path.match(/\/problem\/\d+\/([a-z0-9]+)/i);
+        return {
+            contestId: null,
+            index: acmMatch ? acmMatch[1].toUpperCase() : null,
+            kind: 'acmsguru',
+            canQueryStandings: false,
+            canFallbackToProblemset: false
+        };
+    }
+
+    const eduMatch = path.match(/^\/edu\/.*\/contest\/(\d+)\/problem\/([a-z0-9]+)/i);
+    if (eduMatch) {
+        const contestId = Number(eduMatch[1]);
+        return {
+            contestId: Number.isFinite(contestId) ? contestId : null,
+            index: eduMatch[2].toUpperCase(),
+            kind: 'edu',
+            canQueryStandings: false,
+            canFallbackToProblemset: false
+        };
+    }
+
+    const groupMatch = path.match(/^\/group\/[^/]+\/contest\/(\d+)\/problem\/([a-z0-9]+)/i);
+    if (groupMatch) {
+        const contestId = Number(groupMatch[1]);
+        return {
+            contestId: Number.isFinite(contestId) ? contestId : null,
+            index: groupMatch[2].toUpperCase(),
+            kind: 'group',
+            canQueryStandings: Number.isFinite(contestId),
+            canFallbackToProblemset: false
+        };
+    }
+
+    const gymMatch = path.match(/^\/gym\/(\d+)\/problem\/([a-z0-9]+)/i);
+    if (gymMatch) {
+        const contestId = Number(gymMatch[1]);
+        return {
+            contestId: Number.isFinite(contestId) ? contestId : null,
+            index: gymMatch[2].toUpperCase(),
+            kind: 'gym',
+            canQueryStandings: Number.isFinite(contestId),
+            canFallbackToProblemset: false
+        };
+    }
+
+    const contestMatch = path.match(/^\/contest\/(\d+)\/problem\/([a-z0-9]+)/i);
+    if (contestMatch) {
+        const contestId = Number(contestMatch[1]);
+        return {
+            contestId: Number.isFinite(contestId) ? contestId : null,
+            index: contestMatch[2].toUpperCase(),
+            kind: 'contest',
+            canQueryStandings: Number.isFinite(contestId),
+            canFallbackToProblemset: Number.isFinite(contestId)
+        };
+    }
+
+    return empty;
+}
+
+/**
+ * Classify a single `.tag-box` DOM element into a rating, topic tag, or ignore.
+ * Ensures tags like `*special` are treated as topic tags rather than ratings.
+ *
+ * @param {string} text
+ * @param {string} [title]
+ * @returns {{kind: 'rating', rating: number, tier: object}|{kind: 'topic', tag: string}|{kind: 'ignore'}}
+ */
+function classifyDomTag(text, title = '') {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return { kind: 'ignore' };
+
+    const normTitle = String(title || '').trim().toLowerCase();
+    const isDifficulty = normTitle === 'difficulty' || /^\*\s*\d+$/.test(trimmed);
+
+    if (isDifficulty) {
+        const tier = resolveRankTier(trimmed);
+        if (tier) {
+            return { kind: 'rating', rating: tier.rating, tier };
+        }
+        return { kind: 'ignore' };
+    }
+
+    return { kind: 'topic', tag: trimmed };
+}
+
+/**
+ * Validate and extract Scout rating/tags from a Codeforces API problem object.
+ *
+ * @param {object|null|undefined} problem
+ * @param {number|string|null} expectedContestId
+ * @param {string|null} expectedIndex
+ * @returns {{tags: string[], rating: number|null, hasTopics: boolean, hasRating: boolean}}
+ */
+function extractScoutDataFromApiProblem(problem, expectedContestId, expectedIndex) {
+    const empty = { tags: [], rating: null, hasTopics: false, hasRating: false };
+    if (!problem || typeof problem !== 'object') return empty;
+
+    if (expectedContestId !== null && expectedContestId !== undefined && problem.contestId !== undefined) {
+        if (Number(problem.contestId) !== Number(expectedContestId)) return empty;
+    }
+    if (expectedIndex && problem.index) {
+        if (String(problem.index).toUpperCase() !== String(expectedIndex).toUpperCase()) return empty;
+    }
+
+    const tags = Array.isArray(problem.tags)
+        ? problem.tags.map(t => String(t || '').trim()).filter(Boolean)
+        : [];
+    const tier = Number.isFinite(problem.rating) ? resolveRankTier(problem.rating) : null;
+    const rating = tier ? tier.rating : null;
+
+    return {
+        tags,
+        rating,
+        hasTopics: tags.length > 0,
+        hasRating: rating !== null
+    };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         RANK_TIERS,
         resolveRankTier,
         TAG_CATEGORIES,
         categorizeTag,
-        parseCodeforcesProblemPath
+        parseCodeforcesProblemPath,
+        classifyProblemSource,
+        classifyDomTag,
+        extractScoutDataFromApiProblem
     };
 }

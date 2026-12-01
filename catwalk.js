@@ -38,7 +38,6 @@
     const MODE_KEY = 'ff_zenPaws_mode';       // 'ambient' | 'playful'
     const COUNT_KEY = 'ff_zenPaws_count';     // 2 | 3 | 5
     const SIZE_KEY = 'ff_zenPaws_size';       // 'normal' | 'large'
-    const STYLE_KEY = 'ff_zenPaws_style';     // 'faceless' | 'classic'
     const OVERLAY_Z_INDEX = 2147483646;       // just below Chrome's max, above page
     const CURSOR_BAND_PX = 140;               // cats notice cursor near the bottom
     const CURSOR_NOTICE_PX = 95;              // distance for cursor interest
@@ -51,11 +50,10 @@
     let mode = 'playful';                     // 'ambient' | 'playful'
     let preferredCount = null;                // null = auto from viewport width
     let sizeMultiplier = 1.0;
-    let style = 'faceless';                   // 'faceless' (Shariah-compliant) | 'classic'
     let host = null;
     let shadow = null;
     let cats = [];
-    let catEls = [];                          // [{ root, figure, bubble, shadowEl, eyesNormal, eyesHappy, eyesSleepy, ... }]
+    let catEls = [];                          // [{ root, figure, bubble, shadowEl, ... }]
     let activeToy = null;
     let toyEl = null;
     let motesEl = null;
@@ -73,8 +71,7 @@
         : null;
 
     // ── SVG Assets ──────────────────────────────────────
-    // Expressive, adorable vector cat facing RIGHT with articulated legs, curving tail,
-    // head with whiskers, and three eye states (curious open, happy bliss, sleepy shut).
+    // Faceless vector cat companion facing RIGHT with articulated legs and curving tail.
     const CAT_SVG = `
 <svg class="ff-cat-svg" viewBox="0 0 100 70" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
   <!-- Expressive animated tail with fluid S-curve -->
@@ -117,51 +114,6 @@
       <!-- Front Ear -->
       <path d="M82 17 L91 3 L97 18 Z" fill="var(--cat-body)" stroke="var(--cat-outline)" stroke-width="1.1"/>
       <path d="M84 16 L90 8 L94 17 Z" fill="var(--cat-snout)" opacity="0.75"/>
-
-      <!-- Face Features Group (Faceless / Shariah-Compliant mode hides this entire group) -->
-      <g class="cat-face-features">
-        <!-- Cute Blushing Cheeks -->
-        <ellipse cx="68" cy="32" rx="2.8" ry="1.8" fill="var(--cat-snout)" opacity="0.35"/>
-        <ellipse cx="88" cy="32" rx="2.8" ry="1.8" fill="var(--cat-snout)" opacity="0.35"/>
-
-        <!-- Whiskers -->
-        <g class="cat-whiskers" stroke="var(--cat-dark)" stroke-width="1" opacity="0.7" stroke-linecap="round">
-          <line x1="86" y1="32" x2="98" y2="30"/>
-          <line x1="86" y1="34" x2="97" y2="36"/>
-          <line x1="70" y1="32" x2="59" y2="30"/>
-          <line x1="70" y1="34" x2="60" y2="36"/>
-        </g>
-
-        <!-- Eyes (State 1: Curious / Normal open with sparkling reflections) -->
-        <g class="eye-normal">
-          <ellipse cx="73" cy="26" rx="3.2" ry="4.2" fill="var(--cat-eye)"/>
-          <ellipse cx="83" cy="26" rx="3.2" ry="4.2" fill="var(--cat-eye)"/>
-          <!-- Pupils -->
-          <ellipse cx="73" cy="26" rx="1.6" ry="3.4" fill="#0f172a"/>
-          <ellipse cx="83" cy="26" rx="1.6" ry="3.4" fill="#0f172a"/>
-          <!-- Sparkle Catchlights -->
-          <circle cx="72" cy="24.5" r="1.1" fill="#ffffff"/>
-          <circle cx="74" cy="27.5" r="0.6" fill="#ffffff"/>
-          <circle cx="82" cy="24.5" r="1.1" fill="#ffffff"/>
-          <circle cx="84" cy="27.5" r="0.6" fill="#ffffff"/>
-        </g>
-
-        <!-- Eyes (State 2: Bliss / Purring happy curved ^.^) -->
-        <g class="eye-happy" display="none">
-          <path d="M70 28 Q 73 22, 76 28" fill="none" stroke="var(--cat-dark)" stroke-width="2.2" stroke-linecap="round"/>
-          <path d="M80 28 Q 83 22, 86 28" fill="none" stroke="var(--cat-dark)" stroke-width="2.2" stroke-linecap="round"/>
-        </g>
-
-        <!-- Eyes (State 3: Sleepy / Loaf shut) -->
-        <g class="eye-sleepy" display="none">
-          <line x1="70" y1="27" x2="76" y2="27" stroke="var(--cat-dark)" stroke-width="2.2" stroke-linecap="round"/>
-          <line x1="80" y1="27" x2="86" y2="27" stroke="var(--cat-dark)" stroke-width="2.2" stroke-linecap="round"/>
-        </g>
-
-        <!-- Nose & Sweet Mouth -->
-        <polygon points="77,32 80,32 78.5,34.5" fill="var(--cat-snout)"/>
-        <path class="cat-mouth" d="M76.5 35 Q 78.5 37.5, 80.5 35" fill="none" stroke="var(--cat-dark)" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>
-      </g>
     </g>
   </g>
 </svg>`;
@@ -220,13 +172,6 @@
   --paws-bubble-fg: #ffffff;
   --paws-bubble-border: #555555;
   --paws-heart: #fbbf24;
-}
-
-/* ── Appearance Styles (Classic vs Faceless / Halal) ── */
-:host([data-paws-style="faceless"]) .cat-face-features,
-.ff-paws.style-faceless .cat-face-features,
-.ff-cat.style-faceless .cat-face-features {
-  display: none !important;
 }
 
 .ff-paws {
@@ -620,9 +565,8 @@
         const styleNode = document.createElement('style');
         styleNode.textContent = OVERLAY_CSS;
 
-        host.setAttribute('data-paws-style', style);
         const paws = document.createElement('div');
-        paws.className = `ff-paws ${style === 'faceless' ? 'style-faceless' : ''}`;
+        paws.className = 'ff-paws';
 
         motesEl = document.createElement('div');
         motesEl.className = 'ff-motes';
@@ -683,7 +627,7 @@
 
         catEls = cats.map(cat => {
             const root = document.createElement('div');
-            root.className = `ff-cat ${style === 'faceless' ? 'style-faceless' : ''}`;
+            root.className = 'ff-cat';
             root.title = `Pet ${cat.palette.name || 'Cat'} (${cat.personality})`;
 
             const figure = document.createElement('div');
@@ -697,10 +641,6 @@
 
             const bubble = document.createElement('div');
             bubble.className = 'ff-cat-bubble';
-
-            const eyesNormal = svgNode.querySelector('.eye-normal');
-            const eyesHappy = svgNode.querySelector('.eye-happy');
-            const eyesSleepy = svgNode.querySelector('.eye-sleepy');
 
             root.style.setProperty('--cat-size', `${cat.size}px`);
             root.style.setProperty('--cat-body', cat.palette.body);
@@ -725,11 +665,9 @@
 
             return {
                 root, figure, bubble, shadowEl,
-                eyesNormal, eyesHappy, eyesSleepy,
                 meowAt: 0, meowUntil: 0,
                 bubbleText: '', bubbleUntil: 0, bubbleTimer: null,
-                facing: cat.dir,
-                curEyes: 'normal'
+                facing: cat.dir
             };
         });
     }
@@ -901,21 +839,6 @@
             el.root.classList.toggle('is-petted', cat.action === 'petted' || cat.pettedUntil > now);
             el.root.classList.toggle('is-meeting', !!(cat.meeting && cat.meeting.until > now));
             el.root.classList.toggle('is-hop', cat.hopUntil > now);
-
-            // Eye state switching
-            let desiredEyes = 'normal';
-            if (cat.action === 'petted' || cat.pettedUntil > now) {
-                desiredEyes = 'happy';
-            } else if (cat.action === 'loaf' || cat.action === 'groom') {
-                desiredEyes = 'sleepy';
-            }
-
-            if (el.curEyes !== desiredEyes) {
-                el.curEyes = desiredEyes;
-                if (el.eyesNormal) el.eyesNormal.setAttribute('display', desiredEyes === 'normal' ? 'inline' : 'none');
-                if (el.eyesHappy) el.eyesHappy.setAttribute('display', desiredEyes === 'happy' ? 'inline' : 'none');
-                if (el.eyesSleepy) el.eyesSleepy.setAttribute('display', desiredEyes === 'sleepy' ? 'inline' : 'none');
-            }
 
             // Speech Bubbles: Sequential CP Dialogue vs Solo CP Thought vs Purr vs Meow
             let bubbleText = '';
@@ -1145,17 +1068,6 @@
             sizeMultiplier = changes.ff_zenPaws_size.newValue === 'large' ? 1.25 : 1.0;
             if (enabled) { stop(); start(); }
         }
-        if (changes.ff_zenPaws_style) {
-            style = changes.ff_zenPaws_style.newValue || 'faceless';
-            if (host) host.setAttribute('data-paws-style', style);
-            if (shadow) {
-                const paws = shadow.querySelector('.ff-paws');
-                if (paws) paws.classList.toggle('style-faceless', style === 'faceless');
-                shadow.querySelectorAll('.ff-cat').forEach(catNode => {
-                    catNode.classList.toggle('style-faceless', style === 'faceless');
-                });
-            }
-        }
         if (changes.ff_theme && enabled) {
             applyTheme();
         }
@@ -1168,13 +1080,11 @@
                 [STORAGE_KEY]: false,
                 [MODE_KEY]: 'playful',
                 [COUNT_KEY]: null,
-                [SIZE_KEY]: 'normal',
-                [STYLE_KEY]: 'faceless'
+                [SIZE_KEY]: 'normal'
             });
             mode = stored[MODE_KEY] || 'playful';
             preferredCount = stored[COUNT_KEY] || null;
             sizeMultiplier = stored[SIZE_KEY] === 'large' ? 1.25 : 1.0;
-            style = stored[STYLE_KEY] || 'faceless';
             if (stored[STORAGE_KEY]) start();
         } catch (e) {
             console.debug('FocusForces: failed to load Zen Paws state', e);

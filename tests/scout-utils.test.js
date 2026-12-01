@@ -3,7 +3,10 @@ const {
     resolveRankTier,
     TAG_CATEGORIES,
     categorizeTag,
-    parseCodeforcesProblemPath
+    parseCodeforcesProblemPath,
+    classifyProblemSource,
+    classifyDomTag,
+    extractScoutDataFromApiProblem
 } = require('../scout-utils.js');
 
 describe('scout-utils', () => {
@@ -111,6 +114,174 @@ describe('scout-utils', () => {
             const res = parseCodeforcesProblemPath('/contests');
             expect(res.contestId).toBeNull();
             expect(res.index).toBeNull();
+        });
+    });
+
+    describe('classifyProblemSource', () => {
+        test('allows standings and problemset fallback for contest and problemset URLs', () => {
+            expect(classifyProblemSource('/contest/2024/problem/A')).toEqual({
+                contestId: 2024,
+                index: 'A',
+                kind: 'contest',
+                canQueryStandings: true,
+                canFallbackToProblemset: true
+            });
+            expect(classifyProblemSource('/problemset/problem/1900/b1')).toEqual({
+                contestId: 1900,
+                index: 'B1',
+                kind: 'problemset',
+                canQueryStandings: true,
+                canFallbackToProblemset: true
+            });
+        });
+
+        test('disables problemset fallback for gym and group contests', () => {
+            expect(classifyProblemSource('/gym/104000/problem/F')).toEqual({
+                contestId: 104000,
+                index: 'F',
+                kind: 'gym',
+                canQueryStandings: true,
+                canFallbackToProblemset: false
+            });
+            expect(classifyProblemSource('/group/abc123/contest/456/problem/C')).toEqual({
+                contestId: 456,
+                index: 'C',
+                kind: 'group',
+                canQueryStandings: true,
+                canFallbackToProblemset: false
+            });
+        });
+
+        test('disables public API queries for edu and acmsguru routes', () => {
+            expect(classifyProblemSource('/edu/course/2/lesson/1/1/practice/contest/269100/problem/A')).toEqual({
+                contestId: 269100,
+                index: 'A',
+                kind: 'edu',
+                canQueryStandings: false,
+                canFallbackToProblemset: false
+            });
+            expect(classifyProblemSource('/problemsets/acmsguru/problem/99999/100')).toEqual({
+                contestId: null,
+                index: '100',
+                kind: 'acmsguru',
+                canQueryStandings: false,
+                canFallbackToProblemset: false
+            });
+        });
+
+        test('returns non-queryable metadata for unrelated paths', () => {
+            expect(classifyProblemSource('/contests')).toEqual({
+                contestId: null,
+                index: null,
+                kind: 'other',
+                canQueryStandings: false,
+                canFallbackToProblemset: false
+            });
+        });
+    });
+
+    describe('classifyDomTag', () => {
+        test('recognizes numeric difficulty tags with or without title', () => {
+            const withTitle = classifyDomTag('*1600', 'Difficulty');
+            expect(withTitle.kind).toBe('rating');
+            expect(withTitle.rating).toBe(1600);
+
+            const withoutTitle = classifyDomTag('*1900', '');
+            expect(withoutTitle.kind).toBe('rating');
+            expect(withoutTitle.rating).toBe(1900);
+        });
+
+        test('treats *special as a topic tag instead of a rating', () => {
+            expect(classifyDomTag('*special', '')).toEqual({ kind: 'topic', tag: '*special' });
+            expect(classifyDomTag('*special', 'Special problem')).toEqual({ kind: 'topic', tag: '*special' });
+        });
+
+        test('ignores empty tags and invalid zero ratings', () => {
+            expect(classifyDomTag('   ', '')).toEqual({ kind: 'ignore' });
+            expect(classifyDomTag('*0', 'Difficulty')).toEqual({ kind: 'ignore' });
+        });
+    });
+
+    describe('extractScoutDataFromApiProblem', () => {
+        test('extracts tags and rating when both exist', () => {
+            const res = extractScoutDataFromApiProblem(
+                { contestId: 2024, index: 'A', tags: ['dp', 'greedy'], rating: 1500 },
+                2024,
+                'A'
+            );
+            expect(res).toEqual({
+                tags: ['dp', 'greedy'],
+                rating: 1500,
+                hasTopics: true,
+                hasRating: true
+            });
+        });
+
+        test('handles live or unrated problems with empty tags and no rating', () => {
+            const res = extractScoutDataFromApiProblem(
+                { contestId: 2050, index: 'A', tags: [] },
+                2050,
+                'A'
+            );
+            expect(res).toEqual({
+                tags: [],
+                rating: null,
+                hasTopics: false,
+                hasRating: false
+            });
+        });
+
+        test('supports problems that only have tags or only have rating', () => {
+            expect(extractScoutDataFromApiProblem(
+                { contestId: 104000, index: 'B', tags: ['graphs'] },
+                104000,
+                'B'
+            )).toEqual({
+                tags: ['graphs'],
+                rating: null,
+                hasTopics: true,
+                hasRating: false
+            });
+
+            expect(extractScoutDataFromApiProblem(
+                { contestId: 2024, index: 'C', tags: [], rating: 1800 },
+                2024,
+                'C'
+            )).toEqual({
+                tags: [],
+                rating: 1800,
+                hasTopics: false,
+                hasRating: true
+            });
+        });
+
+        test('rejects null, invalid ratings, or mismatched contest/index', () => {
+            expect(extractScoutDataFromApiProblem(null, 2024, 'A')).toEqual({
+                tags: [],
+                rating: null,
+                hasTopics: false,
+                hasRating: false
+            });
+            expect(extractScoutDataFromApiProblem(
+                { contestId: 1, index: 'A', tags: ['math'], rating: 800 },
+                2024,
+                'A'
+            )).toEqual({
+                tags: [],
+                rating: null,
+                hasTopics: false,
+                hasRating: false
+            });
+            expect(extractScoutDataFromApiProblem(
+                { contestId: 2024, index: 'A', tags: ['  '], rating: 0 },
+                2024,
+                'A'
+            )).toEqual({
+                tags: [],
+                rating: null,
+                hasTopics: false,
+                hasRating: false
+            });
         });
     });
 });

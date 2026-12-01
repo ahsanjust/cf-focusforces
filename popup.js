@@ -32,7 +32,6 @@ const TIMER_ALERTS_KEY = 'ff_timer_notifications_enabled';
 const TIMER_MILESTONES_KEY = 'ff_timer_notify_milestones';
 const DEFAULT_TIMER_MILESTONES = ['10min', '5min', '1min', 'finish'];
 const PAWS_KEY = 'ff_zenPaws';
-const AC_KEY = 'ff_acCelebrate';
 const TIMER_STORAGE_KEY = 'ff_timer_state';
 const REMINDER_INTERVALS_KEY = 'ff_reminder_intervals';
 const SESSIONS_KEY = 'ff_sessions';
@@ -647,6 +646,289 @@ const PracticeQueueModule = (() => {
     }
 
     return { init, add, render };
+})();
+
+// ══════════════════════════════════════════════════════
+// MODULE: LeetCode Daily Challenge
+// ══════════════════════════════════════════════════════
+
+const LeetCodeDailyModule = (() => {
+    /* globals LEETCODE_DAILY_QUERY, utcDateKey, parseLeetCodeDailyResponse, isDailyCacheFresh, pruneDailySolvedMap, computeDailyStreak */
+    const CACHE_KEY = 'ff_lc_daily_cache';
+    const SOLVED_KEY = 'ff_lc_daily_solved';
+
+    let currentProblem = null;
+    let solvedMap = {};
+    let inflight = null;
+
+    async function loadStorage() {
+        try {
+            const stored = await chrome.storage.local.get({
+                [CACHE_KEY]: null,
+                [SOLVED_KEY]: {}
+            });
+            solvedMap = (stored[SOLVED_KEY] && typeof stored[SOLVED_KEY] === 'object' && !Array.isArray(stored[SOLVED_KEY]))
+                ? stored[SOLVED_KEY]
+                : {};
+            return { cache: stored[CACHE_KEY] };
+        } catch (_) {
+            solvedMap = {};
+            return { cache: null };
+        }
+    }
+
+    async function saveCache(problem) {
+        try {
+            await chrome.storage.local.set({
+                [CACHE_KEY]: {
+                    ...problem,
+                    fetchedAt: Date.now()
+                }
+            });
+        } catch (_) {}
+    }
+
+    async function toggleSolved() {
+        if (!currentProblem || !currentProblem.date) return;
+
+        const key = currentProblem.date;
+        const wasSolved = Boolean(solvedMap[key]);
+        const nextMap = { ...solvedMap };
+
+        if (wasSolved) {
+            delete nextMap[key];
+        } else {
+            nextMap[key] = {
+                solved: true,
+                id: currentProblem.id || '',
+                title: currentProblem.title || '',
+                url: currentProblem.url || '',
+                ts: Date.now()
+            };
+        }
+
+        solvedMap = typeof pruneDailySolvedMap === 'function'
+            ? pruneDailySolvedMap(nextMap)
+            : nextMap;
+
+        try {
+            await chrome.storage.local.set({ [SOLVED_KEY]: solvedMap });
+        } catch (_) {}
+
+        render();
+        ToastModule.show(
+            wasSolved ? 'LeetCode Daily marked as unsolved' : 'LeetCode Daily marked as solved!',
+            { tone: wasSolved ? 'neutral' : 'good' }
+        );
+    }
+
+    function createCheckSvg() {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '3');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        const path = document.createElementNS(SVG_NS, 'path');
+        path.setAttribute('d', 'M5 12.8 10 17.5 19 7');
+        svg.appendChild(path);
+        return svg;
+    }
+
+    function renderLoading() {
+        const body = $('lc-daily-body');
+        const statusEl = $('lc-daily-status');
+        const dateEl = $('lc-daily-date');
+        const card = $('lc-daily-card');
+        if (!body) return;
+
+        if (card) card.classList.remove('is-solved');
+        if (statusEl) statusEl.hidden = true;
+        if (dateEl) dateEl.textContent = typeof utcDateKey === 'function' ? utcDateKey() : '';
+
+        body.replaceChildren();
+        const loading = document.createElement('div');
+        loading.className = 'lc-daily-loading';
+        loading.textContent = "Loading today's problem…";
+        body.appendChild(loading);
+    }
+
+    function renderError() {
+        const body = $('lc-daily-body');
+        const statusEl = $('lc-daily-status');
+        const card = $('lc-daily-card');
+        if (!body) return;
+
+        if (card) card.classList.remove('is-solved');
+        if (statusEl) statusEl.hidden = true;
+
+        body.replaceChildren();
+        const wrap = document.createElement('div');
+        wrap.className = 'lc-daily-error';
+
+        const msg = document.createElement('span');
+        msg.textContent = "Couldn't load today's LeetCode Daily.";
+
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn btn-ghost btn-sm';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', () => load({ force: true }));
+
+        wrap.append(msg, retry);
+        body.appendChild(wrap);
+    }
+
+    function render() {
+        const card = $('lc-daily-card');
+        const body = $('lc-daily-body');
+        const statusEl = $('lc-daily-status');
+        const dateEl = $('lc-daily-date');
+        const streakEl = $('lc-daily-streak');
+        if (!body || !currentProblem) return;
+
+        const isSolved = Boolean(solvedMap[currentProblem.date]);
+        if (card) card.classList.toggle('is-solved', isSolved);
+        if (dateEl) dateEl.textContent = currentProblem.date;
+
+        if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.textContent = isSolved ? 'Solved' : 'Unsolved';
+            statusEl.classList.toggle('is-solved', isSolved);
+        }
+
+        if (streakEl) {
+            const today = typeof utcDateKey === 'function' ? utcDateKey() : currentProblem.date;
+            const streak = typeof computeDailyStreak === 'function'
+                ? computeDailyStreak(solvedMap, today)
+                : 0;
+            streakEl.hidden = streak < 1;
+            if (streak >= 1) {
+                streakEl.textContent = `${streak}d streak`;
+                streakEl.title = `${streak} consecutive day${streak === 1 ? '' : 's'} solved`;
+            }
+        }
+
+        body.replaceChildren();
+
+        const mainRow = document.createElement('div');
+        mainRow.className = 'lc-daily-row';
+
+        const tickBtn = document.createElement('button');
+        tickBtn.type = 'button';
+        tickBtn.className = 'lc-daily-tick' + (isSolved ? ' is-checked' : '');
+        tickBtn.setAttribute('role', 'checkbox');
+        tickBtn.setAttribute('aria-checked', String(isSolved));
+        tickBtn.setAttribute('aria-label', isSolved ? 'Mark daily problem as unsolved' : 'Mark daily problem as solved');
+        tickBtn.title = isSolved ? 'Solved — click to undo' : 'Tick to mark as solved';
+        tickBtn.appendChild(createCheckSvg());
+        tickBtn.addEventListener('click', toggleSolved);
+
+        const link = document.createElement('a');
+        link.className = 'lc-daily-title';
+        link.href = currentProblem.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = currentProblem.id
+            ? `${currentProblem.id}. ${currentProblem.title}`
+            : currentProblem.title;
+
+        mainRow.append(tickBtn, link);
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'lc-daily-meta';
+
+        if (currentProblem.difficulty && currentProblem.difficulty !== 'Unknown') {
+            const diffBadge = document.createElement('span');
+            diffBadge.className = `lc-diff is-${currentProblem.difficulty.toLowerCase()}`;
+            diffBadge.textContent = currentProblem.difficulty;
+            metaRow.appendChild(diffBadge);
+        }
+
+        (currentProblem.tags || []).slice(0, 3).forEach(tag => {
+            const tagPill = document.createElement('span');
+            tagPill.className = 'lc-tag';
+            tagPill.textContent = tag;
+            metaRow.appendChild(tagPill);
+        });
+
+        body.append(mainRow, metaRow);
+    }
+
+    async function fetchFromApi() {
+        const res = await fetch('https://leetcode.com/graphql', {
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: LEETCODE_DAILY_QUERY })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        const parsed = typeof parseLeetCodeDailyResponse === 'function'
+            ? parseLeetCodeDailyResponse(json)
+            : null;
+        if (!parsed) throw new Error('Invalid LeetCode daily response');
+        return parsed;
+    }
+
+    async function load({ force = false } = {}) {
+        if (inflight) return inflight;
+
+        const refreshBtn = $('lc-daily-refresh');
+        inflight = (async () => {
+            const { cache } = await loadStorage();
+            const today = typeof utcDateKey === 'function' ? utcDateKey() : '';
+            const hasTodayCache = Boolean(cache && cache.title && cache.date === today);
+
+            if (hasTodayCache) {
+                currentProblem = cache;
+                render();
+                const fresh = typeof isDailyCacheFresh === 'function'
+                    ? isDailyCacheFresh(cache)
+                    : false;
+                if (!force && fresh) return;
+            } else if (!currentProblem || currentProblem.date !== today) {
+                renderLoading();
+            }
+
+            if (refreshBtn) refreshBtn.classList.add('is-spinning');
+            try {
+                const problem = await fetchFromApi();
+                currentProblem = problem;
+                await saveCache(problem);
+                render();
+                if (force) ToastModule.show('LeetCode Daily updated', { tone: 'good' });
+            } catch (_) {
+                if (!hasTodayCache && !currentProblem) {
+                    renderError();
+                } else if (force) {
+                    ToastModule.show('Could not refresh LeetCode Daily', { tone: 'warn' });
+                }
+            } finally {
+                if (refreshBtn) refreshBtn.classList.remove('is-spinning');
+                inflight = null;
+            }
+        })();
+
+        return inflight;
+    }
+
+    async function syncFromStorage() {
+        const { cache } = await loadStorage();
+        if (cache && cache.title) {
+            currentProblem = cache;
+            render();
+        }
+    }
+
+    function init() {
+        $('lc-daily-refresh')?.addEventListener('click', () => load({ force: true }));
+        load();
+    }
+
+    return { init, load, render, syncFromStorage };
 })();
 
 // ══════════════════════════════════════════════════════
@@ -2543,98 +2825,12 @@ const FocusAlertsModule = (() => {
 })();
 
 // ══════════════════════════════════════════════════════
-// MODULE: Settings — on-the-page extras (Zen Paws, AC celebration)
-// Both features shipped without a control surface; these switches are the
-// only way a user could ever discover or turn them off.
+// MODULE: Settings — on-the-page extras (Zen Paws)
 // ══════════════════════════════════════════════════════
 
 const PageFXModule = (() => {
-    function playPreviewSound(style, volume) {
-        if (style === 'none') return;
-        try {
-            const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (!Ctx) return;
-            const ctx = new Ctx();
-            if (ctx.state === 'suspended') ctx.resume();
-            const now = ctx.currentTime;
-            const vol = Math.min(1, Math.max(0, volume));
-
-            switch (style) {
-                case 'fanfare':
-                    [
-                        { f: 523.25, t: 0, d: 0.16 },
-                        { f: 659.25, t: 0.12, d: 0.16 },
-                        { f: 783.99, t: 0.24, d: 0.22 },
-                        { f: 1046.50, t: 0.40, d: 0.75 }
-                    ].forEach(n => {
-                        const osc = ctx.createOscillator();
-                        const gain = ctx.createGain();
-                        osc.type = 'triangle';
-                        osc.frequency.setValueAtTime(n.f, now + n.t);
-                        gain.gain.setValueAtTime(0, now + n.t);
-                        gain.gain.linearRampToValueAtTime(0.22 * vol, now + n.t + 0.02);
-                        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
-                        osc.connect(gain);
-                        gain.connect(ctx.destination);
-                        osc.start(now + n.t);
-                        osc.stop(now + n.t + n.d + 0.05);
-                    });
-                    break;
-                case 'celestial':
-                    [659.25, 830.61, 987.77, 1318.51, 1479.98].forEach((freq, i) => {
-                        const osc = ctx.createOscillator();
-                        const gain = ctx.createGain();
-                        const start = now + i * 0.06;
-                        osc.type = 'sine';
-                        osc.frequency.setValueAtTime(freq, start);
-                        gain.gain.setValueAtTime(0, start);
-                        gain.gain.linearRampToValueAtTime(0.18 * vol, start + 0.015);
-                        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.85);
-                        osc.connect(gain);
-                        gain.connect(ctx.destination);
-                        osc.start(start);
-                        osc.stop(start + 0.9);
-                    });
-                    break;
-                case 'arcade':
-                    [
-                        { f: 587.33, t: 0, d: 0.07 },
-                        { f: 739.99, t: 0.07, d: 0.07 },
-                        { f: 880.00, t: 0.14, d: 0.07 },
-                        { f: 1174.66, t: 0.21, d: 0.35 }
-                    ].forEach(n => {
-                        const osc = ctx.createOscillator();
-                        const gain = ctx.createGain();
-                        osc.type = 'square';
-                        osc.frequency.setValueAtTime(n.f, now + n.t);
-                        gain.gain.setValueAtTime(0, now + n.t);
-                        gain.gain.linearRampToValueAtTime(0.12 * vol, now + n.t + 0.01);
-                        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
-                        osc.connect(gain);
-                        gain.connect(ctx.destination);
-                        osc.start(now + n.t);
-                        osc.stop(now + n.t + n.d);
-                    });
-                    break;
-                case 'zen':
-                    const osc = ctx.createOscillator();
-                    const gain = ctx.createGain();
-                    osc.type = 'sine';
-                    osc.frequency.setValueAtTime(432, now);
-                    gain.gain.setValueAtTime(0, now);
-                    gain.gain.linearRampToValueAtTime(0.25 * vol, now + 0.03);
-                    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
-                    osc.connect(gain);
-                    gain.connect(ctx.destination);
-                    osc.start(now);
-                    osc.stop(now + 1.85);
-                    break;
-            }
-        } catch (_) {}
-    }
-
     async function init() {
-        // ── 1. Zen Paws setup ──
+        // ── Zen Paws setup ──
         const pawsToggle = $('paws-toggle');
         const pawsOptions = $('paws-options');
 
@@ -2642,8 +2838,7 @@ const PageFXModule = (() => {
             [PAWS_KEY]: false,
             ff_zenPaws_mode: 'playful',
             ff_zenPaws_count: 3,
-            ff_zenPaws_size: 'normal',
-            ff_zenPaws_style: 'faceless'
+            ff_zenPaws_size: 'normal'
         });
 
         if (pawsToggle) {
@@ -2661,13 +2856,7 @@ const PageFXModule = (() => {
             });
         }
 
-        // Paws radios: style, mode, count, size
-        document.querySelectorAll('input[name="paws_style"]').forEach(radio => {
-            radio.checked = radio.value === (pawsStored.ff_zenPaws_style || 'faceless');
-            radio.addEventListener('change', () => {
-                chrome.storage.local.set({ ff_zenPaws_style: radio.value }).catch(() => {});
-            });
-        });
+        // Paws radios: mode, count, size
         document.querySelectorAll('input[name="paws_mode"]').forEach(radio => {
             radio.checked = radio.value === pawsStored.ff_zenPaws_mode;
             radio.addEventListener('change', () => {
@@ -2685,83 +2874,6 @@ const PageFXModule = (() => {
             radio.addEventListener('change', () => {
                 chrome.storage.local.set({ ff_zenPaws_size: radio.value }).catch(() => {});
             });
-        });
-
-        // ── 2. AC Celebration setup ──
-        const acToggle = $('ac-toggle');
-        const acOptions = $('ac-options');
-
-        const acStored = await chrome.storage.local.get({
-            [AC_KEY]: false,
-            ff_ac_style: 'full',
-            ff_ac_sound: 'fanfare',
-            ff_ac_volume: 0.7
-        });
-
-        if (acToggle) {
-            acToggle.checked = !!acStored[AC_KEY];
-            if (acOptions) acOptions.hidden = !acToggle.checked;
-
-            acToggle.addEventListener('change', async e => {
-                const on = e.target.checked;
-                try { await chrome.storage.local.set({ [AC_KEY]: on }); } catch (_) {}
-                if (acOptions) {
-                    acOptions.hidden = !on;
-                    if (on) acOptions.classList.add('is-animating');
-                }
-                ToastModule.show(on ? 'AC celebration on · good luck out there' : 'AC celebration off', { tone: on ? 'good' : 'info' });
-            });
-        }
-
-        // AC radios: style, sound
-        document.querySelectorAll('input[name="ac_style"]').forEach(radio => {
-            radio.checked = radio.value === acStored.ff_ac_style;
-            radio.addEventListener('change', () => {
-                chrome.storage.local.set({ ff_ac_style: radio.value }).catch(() => {});
-            });
-        });
-        document.querySelectorAll('input[name="ac_sound"]').forEach(radio => {
-            radio.checked = radio.value === acStored.ff_ac_sound;
-            radio.addEventListener('change', () => {
-                chrome.storage.local.set({ ff_ac_sound: radio.value }).catch(() => {});
-                // Play short preview when user selects a sound
-                const vol = Number($('ac-volume-slider')?.value || 70) / 100;
-                playPreviewSound(radio.value, vol);
-            });
-        });
-
-        // AC Volume Slider
-        const volSlider = $('ac-volume-slider');
-        const volVal = $('ac-volume-val');
-        if (volSlider && volVal) {
-            const initialVol = Math.round((typeof acStored.ff_ac_volume === 'number' ? acStored.ff_ac_volume : 0.7) * 100);
-            volSlider.value = initialVol;
-            volVal.textContent = `${initialVol}%`;
-
-            volSlider.addEventListener('input', () => {
-                volVal.textContent = `${volSlider.value}%`;
-                chrome.storage.local.set({ ff_ac_volume: Number(volSlider.value) / 100 }).catch(() => {});
-            });
-        }
-
-        // Preview celebration button
-        $('preview-ac-btn')?.addEventListener('click', async () => {
-            const soundRadio = document.querySelector('input[name="ac_sound"]:checked');
-            const sound = soundRadio ? soundRadio.value : 'fanfare';
-            const vol = Number($('ac-volume-slider')?.value || 70) / 100;
-
-            // 1. Play synthesized victory sound in popup
-            playPreviewSound(sound, vol);
-
-            // 2. Broadcast preview to active tab
-            try {
-                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-                if (tabs[0]?.id) {
-                    chrome.tabs.sendMessage(tabs[0].id, { type: 'AC_CELEBRATE_PREVIEW' }).catch(() => {});
-                }
-            } catch (_) {}
-
-            ToastModule.show('Playing celebration preview', { tone: 'good' });
         });
     }
 
@@ -2889,7 +3001,6 @@ const StorageBridge = (() => {
     const TOGGLE_KEYS = {
         ff_zenMode: 'zen-toggle',
         [PAWS_KEY]: 'paws-toggle',
-        [AC_KEY]: 'ac-toggle',
         [TIMER_ALERTS_KEY]: 'timer-alerts-toggle',
         ff_reminders_enabled: 'reminder-toggle'
     };
@@ -2909,6 +3020,10 @@ const StorageBridge = (() => {
                 if (area !== 'local') return;
 
                 syncToggles(changes);
+
+                if (changes.ff_lc_daily_solved || changes.ff_lc_daily_cache) {
+                    LeetCodeDailyModule.syncFromStorage();
+                }
 
                 if (!changes[TIMER_STORAGE_KEY]) return;
                 if (TimerModule.wroteRecently()) return;
@@ -2966,6 +3081,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     ReminderSettingsModule.init();
     PageFXModule.init();
     ContestRenderer.init();
+    LeetCodeDailyModule.init();
     PracticeLedgerUI.init();
     PracticeQueueModule.init();
     StorageBridge.init();

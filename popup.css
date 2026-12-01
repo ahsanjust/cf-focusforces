@@ -2453,6 +2453,219 @@ svg[hidden] { display: none; }
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+/* ── LeetCode Daily Challenge Card ── */
+.lc-daily-card {
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  transition: border-color 0.2s var(--e-io), background 0.2s var(--e-io);
+}
+.lc-daily-card.is-solved {
+  border-color: rgba(15, 122, 79, 0.35);
+}
+[data-ff-theme="dark"] .lc-daily-card.is-solved,
+[data-ff-theme="amoled"] .lc-daily-card.is-solved {
+  border-color: rgba(69, 224, 138, 0.32);
+}
+
+.lc-daily-head {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-2);
+}
+
+.lc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f9a825;
+  flex-shrink: 0;
+}
+
+.lc-daily-date {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-left: 2px;
+}
+
+.lc-daily-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lc-daily-streak {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: var(--r-full);
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.lc-daily-streak[hidden] { display: none; }
+
+.lc-daily-status {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 2px 7px;
+  border-radius: var(--r-full);
+  color: var(--ink-2);
+  background: var(--surface-3);
+  border: 1px solid var(--line-soft);
+}
+.lc-daily-status.is-solved {
+  color: var(--good);
+  background: var(--good-soft);
+  border-color: transparent;
+}
+.lc-daily-status[hidden] { display: none; }
+
+.lc-refresh-btn {
+  width: 24px;
+  height: 24px;
+}
+.lc-refresh-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.lc-daily-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lc-daily-loading,
+.lc-daily-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  padding: 2px 0;
+}
+
+.lc-daily-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lc-daily-tick {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface-2);
+  color: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.18s var(--e-io), border-color 0.18s var(--e-io), color 0.18s var(--e-io), transform 0.15s var(--e-out);
+}
+.lc-daily-tick svg {
+  width: 12px;
+  height: 12px;
+}
+.lc-daily-tick:hover {
+  border-color: var(--good);
+  background: var(--good-soft);
+}
+.lc-daily-tick:active {
+  transform: scale(0.92);
+}
+.lc-daily-tick:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.lc-daily-tick.is-checked {
+  background: var(--good);
+  border-color: var(--good);
+  color: #ffffff;
+}
+[data-ff-theme="contrast"] .lc-daily-tick.is-checked {
+  color: #000000;
+}
+
+.lc-daily-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  text-decoration: none;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  transition: color 0.15s var(--e-io);
+}
+.lc-daily-title:hover {
+  color: var(--accent);
+}
+.lc-daily-card.is-solved .lc-daily-title {
+  color: var(--ink-2);
+  text-decoration: line-through;
+}
+.lc-daily-card.is-solved .lc-daily-title:hover {
+  color: var(--accent);
+}
+
+.lc-daily-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-left: 30px;
+}
+
+.lc-diff {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1.5px 7px;
+  border-radius: var(--r-full);
+}
+.lc-diff.is-easy {
+  color: var(--good);
+  background: var(--good-soft);
+}
+.lc-diff.is-medium {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.lc-diff.is-hard {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.lc-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+}
+
 .queue-panel, .ledger-panel,
 .queue-card, .ledger-card {
   border-radius: var(--r-lg);

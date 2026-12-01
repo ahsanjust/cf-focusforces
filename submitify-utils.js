@@ -247,6 +247,26 @@ function draftStorageKey(contestId, index) {
     return `ff_draft_${cid}_${idx}`;
 }
 
+/**
+ * Determine whether Submitify should replace a file input with its inline editor.
+ * Returns false on dedicated submit/customtest pages or when a native source
+ * code field/editor already exists in the form.
+ *
+ * @param {object} [options]
+ * @param {string} [options.pathname]
+ * @param {boolean} [options.hasNativeEditor]
+ * @returns {boolean}
+ */
+function shouldInjectSubmitify({ pathname = '', hasNativeEditor = false } = {}) {
+    if (hasNativeEditor) return false;
+    const path = String(pathname || '');
+    const isProblemPath = /\/problem\//i.test(path);
+    if (!isProblemPath && /\/(?:submit|customtest)(?:\/[^/]*)?\/?$/i.test(path)) {
+        return false;
+    }
+    return true;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         CODE_TEMPLATES,
@@ -255,6 +275,7 @@ if (typeof module !== 'undefined' && module.exports) {
         handleBracketPairing,
         computeCodeStats,
         draftStorageKey,
+        shouldInjectSubmitify,
         BRACKET_PAIRS
     };
 }

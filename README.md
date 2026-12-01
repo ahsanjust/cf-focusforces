@@ -71,9 +71,8 @@ Competitive programming requires intense focus and rapid problem comprehension. 
 - **Developer Ergonomics:** Full support for `Tab` key indentation (inserts 4 spaces instead of shifting focus) and `Ctrl+Enter` / `Cmd+Enter` form submission.
 - **PyPy Language Notices:** Helpful memory and execution hints when selecting Python/PyPy runtimes.
 
-### ✨ Ambient Companions & AC Celebration
-- **Zen Paws (Cat Walk):** Optional calming animated SVG cats that gracefully walk along the bottom of the viewport with custom pause, meeting, and cursor-interaction choreography.
-- **AC Celebration:** A gentle, celebratory ring of light and subtle chime whenever your submission verdict returns **Accepted (AC)**.
+### ✨ Ambient Companions (Zen Paws)
+- **Zen Paws (Cat Walk):** Optional calming animated faceless SVG cats that gracefully walk along the bottom of the viewport with custom pause, meeting, and cursor-interaction choreography.
 
 ---
 
@@ -161,8 +160,6 @@ cf-focusforces/
 ├── submitify.js             # Inline code submission controller
 ├── catwalk.js               # Zen Paws companion animation loop (Shadow DOM)
 ├── catwalk-utils.js         # Pure mathematical utilities for companion movement
-├── accelebrate.js           # AC Celebration burst controller (Shadow DOM)
-├── ac-utils.js              # Pure verdict parsing and particle math utilities
 ├── timer-utils.js           # Pure timer state machine & alarm calculation engine
 ├── contest-utils.js         # Contest data transformation, sorting & filtering logic
 ├── offscreen.html / .js     # Dedicated audio playback document for cross-page sound alerts

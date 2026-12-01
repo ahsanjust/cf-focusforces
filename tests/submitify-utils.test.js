@@ -4,7 +4,8 @@ const {
     applyTabIndentation,
     handleBracketPairing,
     computeCodeStats,
-    draftStorageKey
+    draftStorageKey,
+    shouldInjectSubmitify
 } = require('../submitify-utils.js');
 
 describe('submitify-utils', () => {
@@ -125,6 +126,35 @@ describe('submitify-utils', () => {
             expect(CODE_TEMPLATES.cpp).toContain('#include <bits/stdc++.h>');
             expect(CODE_TEMPLATES.python).toContain('def solve():');
             expect(CODE_TEMPLATES.java).toContain('public class Main');
+        });
+    });
+
+    describe('shouldInjectSubmitify', () => {
+        test('skips injection on dedicated submit pages', () => {
+            expect(shouldInjectSubmitify({ pathname: '/problemset/submit', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/problemset/submit/', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/contest/2024/submit', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/contest/2024/submit/A', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/gym/104000/submit/B1', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/group/abc/contest/123/submit', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/edu/course/2/lesson/1/1/practice/contest/269100/submit', hasNativeEditor: false })).toBe(false);
+        });
+
+        test('skips injection on customtest pages', () => {
+            expect(shouldInjectSubmitify({ pathname: '/problemset/customtest', hasNativeEditor: false })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/contest/2024/customtest', hasNativeEditor: false })).toBe(false);
+        });
+
+        test('skips injection whenever a native editor already exists', () => {
+            expect(shouldInjectSubmitify({ pathname: '/contest/2024/problem/A', hasNativeEditor: true })).toBe(false);
+            expect(shouldInjectSubmitify({ pathname: '/problemset/problem/2024/A', hasNativeEditor: true })).toBe(false);
+        });
+
+        test('allows injection on problem pages without a native editor', () => {
+            expect(shouldInjectSubmitify({ pathname: '/contest/2024/problem/A', hasNativeEditor: false })).toBe(true);
+            expect(shouldInjectSubmitify({ pathname: '/problemset/problem/2024/A', hasNativeEditor: false })).toBe(true);
+            expect(shouldInjectSubmitify({ pathname: '/gym/104000/problem/C', hasNativeEditor: false })).toBe(true);
+            expect(shouldInjectSubmitify({ pathname: '/group/abc/contest/123/problem/D', hasNativeEditor: false })).toBe(true);
         });
     });
 });

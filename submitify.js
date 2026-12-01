@@ -14,9 +14,10 @@
 (function () {
     'use strict';
 
-    /* globals CODE_TEMPLATES, computeNewlineIndent, applyTabIndentation, handleBracketPairing, computeCodeStats, draftStorageKey */
+    /* globals CODE_TEMPLATES, computeNewlineIndent, applyTabIndentation, handleBracketPairing, computeCodeStats, draftStorageKey, shouldInjectSubmitify */
 
     const DRAFT_DEBOUNCE_MS = 600;
+    const COMPILER_KEY = 'ff_preferred_compiler';
 
     function getProblemIdentity() {
         const pathname = window.location.pathname;
@@ -26,22 +27,50 @@
         const problemsetMatch = pathname.match(/\/problemset\/problem\/(\d+)\/([a-zA-Z0-9]+)/i);
         if (problemsetMatch) return { contestId: problemsetMatch[1], index: problemsetMatch[2].toUpperCase() };
 
-        // Also check if we are on the dedicated submit page: /contest/123/submit or /problemset/submit
-        const submitMatch = pathname.match(/\/(?:contest|gym)\/(\d+)\/submit/i);
-        const problemSelect = document.querySelector('select[name="submittedProblemIndex"]');
-        if (submitMatch) {
-            return {
-                contestId: submitMatch[1],
-                index: problemSelect ? problemSelect.value.toUpperCase() : 'SUBMIT'
-            };
-        }
-
         return { contestId: 'general', index: 'main' };
+    }
+
+    async function initCompilerMemory(root) {
+        const select = (root || document).querySelector("select[name='programTypeId']")
+            || document.querySelector("select[name='programTypeId']");
+        if (!select) return null;
+
+        select.addEventListener('change', () => {
+            try {
+                chrome.storage.local.set({ [COMPILER_KEY]: select.value });
+            } catch (_) {}
+        });
+
+        try {
+            const { [COMPILER_KEY]: pref } = await chrome.storage.local.get(COMPILER_KEY);
+            if (pref && select.value !== pref && Array.from(select.options).some(opt => opt.value === pref)) {
+                select.value = pref;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        } catch (_) {}
+
+        return select;
     }
 
     async function initSubmitify() {
         const input = document.querySelector('input[name="sourceFile"]');
-        if (!input) return;
+        const form = input?.closest('form')
+            || document.querySelector('.submitForm, form.submit-form, form[action$="/submit"]');
+
+        // Dedicated submit/customtest pages already have Codeforces's native
+        // Ace/textarea code editor; don't replace their file-upload fallback.
+        const hasNativeEditor = Boolean(
+            form?.querySelector('textarea[name="source"], #sourceCodeTextarea, #editor, .ace_editor, #toggleEditorCheckbox')
+            || document.querySelector('#sourceCodeTextarea, textarea[name="source"]')
+        );
+        const canInject = typeof shouldInjectSubmitify === 'function'
+            ? shouldInjectSubmitify({ pathname: window.location.pathname, hasNativeEditor })
+            : (!hasNativeEditor && !/\/(?:submit|customtest)(?:\/[^/]*)?\/?$/i.test(window.location.pathname));
+
+        if (!input || !canInject) {
+            if (form) await initCompilerMemory(form);
+            return;
+        }
 
         const { contestId, index } = getProblemIdentity();
         const storageKey = typeof draftStorageKey === 'function'
@@ -180,12 +209,12 @@
         }
 
         // ── Form Target Setup ───────────────────────────
-        const form = document.querySelector('.submitForm') || container.closest('form');
-        if (form) {
-            form.setAttribute('target', '_blank');
+        const targetForm = document.querySelector('.submitForm') || container.closest('form') || form;
+        if (targetForm) {
+            targetForm.setAttribute('target', '_blank');
         }
 
-        const submitBtn = document.querySelector('.submit') || form?.querySelector('input[type="submit"]');
+        const submitBtn = document.querySelector('.submit') || targetForm?.querySelector('input[type="submit"]');
 
         // ── Update Code Statistics ──────────────────────
         function updateStats() {
@@ -285,7 +314,7 @@
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
                 if (submitBtn) submitBtn.click();
-                else if (form) form.submit();
+                else if (targetForm) targetForm.submit();
                 return;
             }
 
@@ -341,23 +370,7 @@
         });
 
         // ── Compiler Selection Memory ───────────────────
-        const select = document.querySelector("select[name='programTypeId']");
-        const COMPILER_KEY = 'ff_preferred_compiler';
-
-        if (select) {
-            try {
-                const { [COMPILER_KEY]: pref } = await chrome.storage.local.get(COMPILER_KEY);
-                if (pref && select.querySelector(`option[value="${pref}"]`)) {
-                    select.value = pref;
-                }
-            } catch (_) {}
-
-            select.addEventListener('change', () => {
-                try {
-                    chrome.storage.local.set({ [COMPILER_KEY]: select.value });
-                } catch (_) {}
-            });
-        }
+        const select = await initCompilerMemory(targetForm);
 
         // ── Language-specific notices ───────────────────
         const noticeEl = document.querySelector('.programTypeNotice');
